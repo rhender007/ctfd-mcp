@@ -1,0 +1,27 @@
+"""Exceptions raised by the CTFd client."""
+
+from __future__ import annotations
+
+
+class CTFdClientError(Exception):
+    """Base error for CTFd client issues."""
+
+
+class AuthError(CTFdClientError):
+    """Authentication or authorization error."""
+
+
+class NotFoundError(CTFdClientError):
+    """Requested resource not found."""
+
+
+class RateLimitError(CTFdClientError):
+    """CTFd rate limit hit."""
+
+    def __init__(self, message: str, retry_after: str | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class NetworkError(CTFdClientError):
+    """CTFd could not be reached (DNS, connect, TLS or timeout failure)."""
