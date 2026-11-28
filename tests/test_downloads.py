@@ -877,3 +877,60 @@ def test_fetch_hints_gives_the_same_file_as_a_fresh_download(make_downloader, tm
         return [line for line in s.splitlines() if not line.startswith("downloaded_at")]
 
     assert without_timestamp(refreshed) == without_timestamp(fresh)
+
+
+# --- download_all_challenges -----------------------------------------------------
+
+
+def test_download_all_downloads_new_and_refreshes_existing(make_downloader, tmp_path):
+    fake = FakeCTFd(
+        challenges=[WARMUP, DOCKER, SOLVED_BOX],
+        listing=[
+            _list_entry(WARMUP),
+            _list_entry(DOCKER),
+            _list_entry(SOLVED_BOX),
+            LOCKED,
+        ],
+        plugin={
+            ("GET", WHALE): [IDLE, RUNNING],
+            ("POST", WHALE): [(200, {"success": True, "message": "Container created"})],
+        },
+    )
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)
+    path = tmp_path / "MCP Test CTF" / "Web" / "Warm Up" / "problem.md"
+    path.write_text(
+        path.read_text().replace(
+            "<!-- ctfd-notes:start -->\n\n", "<!-- ctfd-notes:start -->\nkeep me\n"
+        )
+    )
+
+    client = make_downloader(fake)
+    try:
+        result = run(client.download_all_challenges())
+    finally:
+        run(client.aclose())
+
+    by_id = {r["id"]: r for r in result["downloaded"]}
+    assert set(by_id) == {1, 20, 21}  # locked one skipped
+    assert by_id[1]["refreshed"] is True and by_id[20]["refreshed"] is False
+    assert by_id[20]["instance"]["started"] is True  # unsolved instance started
+    assert "instance" not in by_id[21]  # solved: no instance
+    assert result["locked"] == [{"id": 4, "name": "???", "category": "???"}]
+    assert "keep me" in path.read_text()  # notes survive the refresh
+    assert fake.calls.count(("POST", WHALE)) == 1
+
+
+def test_download_all_without_instances(make_downloader):
+    fake = FakeCTFd(
+        challenges=[DOCKER],
+        listing=[_list_entry(DOCKER)],
+        plugin={("GET", WHALE): [IDLE]},
+    )
+    client = make_downloader(fake)
+    try:
+        result = run(client.download_all_challenges(start_instance=False))
+    finally:
+        run(client.aclose())
+
+    assert "instance" not in result["downloaded"][0]
+    assert not [c for c in fake.calls if "ctfd-whale" in c[1]]

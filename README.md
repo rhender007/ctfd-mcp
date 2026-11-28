@@ -203,6 +203,7 @@ These ask pipx for its own paths, which differ between pipx versions (`~/.local/
 - `get_challenge_solution(challenge_id)` — the organizers' published solution (write-up) for a challenge, CTFd 3.8+: `available`, `unlocked`, `state` and `content` (cut at 20,000 characters, with `truncated` and `length` when longer). Some events publish solutions to everyone (`state: "visible"`), some only after you solve the challenge (`state: "solved"`). CTFd only sends the content after you unlock the solution in its UI: that is free and does not affect scoring, but CTFd records it, so like hints this server never unlocks it. Until then `unlocked` is `false` with a `message`.
 - `get_new_challenges()` — the unlocked challenges you have not downloaded yet, each flagged `new` (appeared since your last download) and `newly_unlocked`, plus the still-locked ones. Read-only.
 - `fetch_new_challenges(start_instance?)` — download all of those, one at a time, exactly like `download_challenge`, starting instances for the unsolved ones (see [Downloading challenges](#downloading-challenges)).
+- `download_all_challenges(start_instance?)` — download every unlocked challenge, one at a time, like `download_challenge`: new ones are downloaded and ones you already have are refreshed (notes kept, unchanged files left alone), starting instances for the unsolved ones.
 - `download_challenge(challenge_id?, name?, start_instance?)` — download a challenge, by id or by exact name (case-insensitive), into a local workspace with `problem.md` and its attachments, and by default start its instance (see [Downloading challenges](#downloading-challenges)). Returns the local paths, each file's status and the instance status.
 - `start_container(challenge_id)` — start your per-player instance, or reuse it if it is already running, and return its status with `started` (see [Challenge instances](#challenge-instances)).
 - `get_container_status(challenge_id)` — whether your instance is running, how to connect (`connection_info`) and how long it has left (`remaining_seconds`, `expires_at`).
@@ -237,7 +238,7 @@ To see what is left to solve, combine `my_progress()` with `get_challenge_list(o
 - Folder names keep their case and spaces; characters Windows does not allow become `_`. Paths always come from CTFd data, never from the caller, so nothing is written outside the event folder.
 - Attachments on other hosts (S3, a CDN) are downloaded without CTFd credentials.
 
-To keep up as an event releases challenges, `get_new_challenges` lists what you have not downloaded yet, flagging what is `new` since your last download and what is `newly_unlocked`; it writes nothing. `fetch_new_challenges` downloads all of them, starting instances for the unsolved ones (plugins usually allow one at a time, so the rest record why theirs did not start). Downloads run one at a time, even when an agent calls several in parallel.
+To keep up as an event releases challenges, `get_new_challenges` lists what you have not downloaded yet, flagging what is `new` since your last download and what is `newly_unlocked`; it writes nothing. `fetch_new_challenges` downloads all of them (`download_all_challenges` also refreshes the ones you already have), starting instances for the unsolved ones (plugins usually allow one at a time, so the rest record why theirs did not start). Downloads run one at a time, even when an agent calls several in parallel.
 
 CTFd has no event ID and keeps its name in an admin-only setting, so the event name is read from the site's page title, after logging in, and the ID is derived from `CTFD_URL` (`ctf.example.com`). Settings:
 
@@ -290,7 +291,7 @@ Every `get_*` tool, plus `check_auth` and `my_progress`, is read-only: it never 
 | `get_notification_list` | `GET /api/v1/notifications` (the spec misspells the operation ID as `get_notificantion_list`) |
 | `check_auth` | `GET /api/v1/users/me`, reported as a status; with token auth also `GET /api/v1/tokens` |
 | `my_progress` | `GET /api/v1/users/me` and `/users/me/solves`, or `/teams/me` and `/teams/me/solves` in team mode |
-| `get_new_challenges` / `fetch_new_challenges` | `GET /api/v1/challenges` compared with the event's `.ctfd-mcp-download.json`; fetch then downloads each like `download_challenge` |
+| `get_new_challenges` / `fetch_new_challenges` / `download_all_challenges` | `GET /api/v1/challenges` compared with the event's `.ctfd-mcp-download.json`; fetch then downloads each like `download_challenge` |
 | `download_challenge` | `GET /api/v1/challenges` (to find a name), `GET /api/v1/challenges/{challenge_id}`, the signed attachment URLs, and the site's page title for the event name |
 | `start_container` / `get_container_status` / `get_active_instances` / `extend_container` / `extend_all_active_instances` / `stop_container` | Plugin endpoints, by challenge type: ctfd-whale `/api/v1/plugins/ctfd-whale/container` or `/plugins/ctfd-whale/container`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/{create,get,delete}` (see [Challenge instances](#challenge-instances)) |
 

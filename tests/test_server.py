@@ -170,6 +170,7 @@ def test_tool_descriptions_say_whether_they_change_anything():
     changes_things = {
         "post_challenge_attempt",
         "download_challenge",
+        "download_all_challenges",
         "fetch_new_challenges",
         "fetch_challenge_hints",
         "start_container",

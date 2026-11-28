@@ -624,28 +624,9 @@ class DownloadMixin:
         """
         async with self._serial_lock():
             listing = await self.get_new_challenges()
-            results = []
-            for c in listing["not_downloaded"]:
-                summary = {k: c.get(k) for k in ("id", "name", "category")}
-                try:
-                    done = await self._download_one(
-                        c["id"], None, start_instance and not c.get("solved")
-                    )
-                except CTFdClientError as exc:
-                    results.append({**summary, "error": str(exc)})
-                    continue
-                summary["folder"] = done["folder"]
-                summary["files"] = len(done["files"])
-                failed = [
-                    f["name"]
-                    for f in done["files"]
-                    if f.get("status") in ("failed", "skipped")
-                ]
-                if failed:
-                    summary["files_not_downloaded"] = failed
-                if "instance" in done:
-                    summary["instance"] = done["instance"]
-                results.append(summary)
+            results = await self._download_each(
+                listing["not_downloaded"], start_instance
+            )
             return {
                 "event": listing["event"],
                 "event_folder": listing["event_folder"],
@@ -653,6 +634,61 @@ class DownloadMixin:
                 "already_downloaded": listing["downloaded"],
                 "locked": listing["locked"],
             }
+
+    async def download_all_challenges(
+        self, start_instance: bool = True
+    ) -> dict[str, Any]:
+        """
+        Download every unlocked challenge, one at a time, like download_challenge:
+        new ones are downloaded and ones already downloaded are refreshed (notes
+        kept, unchanged files left alone). Instances are started for the unsolved
+        ones unless start_instance is false. Never submits flags or stops instances.
+        """
+        async with self._serial_lock():
+            challenges = await self.get_challenge_list()
+            event, event_dir, state = await self.local_download_status()
+            unlocked = [c for c in challenges if not c.get("locked")]
+            results = await self._download_each(unlocked, start_instance)
+            for entry in results:
+                entry["refreshed"] = str(entry["id"]) in state["challenges"]
+            return {
+                "event": {"name": event.name, "id": event.id, "url": event.url},
+                "event_folder": str(event_dir),
+                "downloaded": results,
+                "locked": [
+                    {k: c.get(k) for k in ("id", "name", "category")}
+                    for c in challenges
+                    if c.get("locked")
+                ],
+            }
+
+    async def _download_each(
+        self, challenges: list[dict[str, Any]], start_instance: bool
+    ) -> list[dict[str, Any]]:
+        """Download challenges one by one (callers hold _serial_lock()); errors per challenge."""
+        results = []
+        for c in challenges:
+            summary = {k: c.get(k) for k in ("id", "name", "category")}
+            try:
+                done = await self._download_one(
+                    c["id"], None, start_instance and not c.get("solved")
+                )
+            except CTFdClientError as exc:
+                results.append({**summary, "error": str(exc)})
+                continue
+            summary["folder"] = done["folder"]
+            summary["files"] = len(done["files"])
+            failed = [
+                f["name"]
+                for f in done["files"]
+                if f.get("status") in ("failed", "skipped")
+            ]
+            if failed:
+                summary["files_not_downloaded"] = failed
+            if "instance" in done:
+                summary["instance"] = done["instance"]
+            results.append(summary)
+        return results
 
     async def fetch_challenge_hints(
         self, challenge_id: int | None = None, name: str | None = None

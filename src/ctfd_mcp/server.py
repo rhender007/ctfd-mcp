@@ -295,6 +295,20 @@ async def fetch_new_challenges(start_instance: bool = True):
 
 
 @_ctfd_tool(
+    "Download every unlocked challenge, one at a time, exactly like "
+    "download_challenge: new ones are downloaded and ones already downloaded are "
+    "refreshed (notes kept, unchanged files left alone). Starts the instance for "
+    "each unsolved one unless start_instance=false; plugins usually allow one at a "
+    "time, so later ones report why theirs did not start. For only the challenges "
+    "you do not have yet, use fetch_new_challenges. Never submits flags or stops "
+    "instances."
+)
+async def download_all_challenges(start_instance: bool = True):
+    client = await _get_client()
+    return await client.download_all_challenges(start_instance=start_instance)
+
+
+@_ctfd_tool(
     "Download a challenge, by challenge_id or by exact name (case-insensitive), into "
     "<CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/: problem.md (event name and "
     "ID, metadata, prompt, connection, attachment links with SHA-256, hints, how to "
