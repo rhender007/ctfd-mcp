@@ -1,0 +1,675 @@
+"""
+Download a challenge into a local workspace, in the same shape as the
+rangesio downloader:
+
+    <CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/problem.md
+                                                     /files/<attachments>
+    <CTFD_DOWNLOAD_DIR>/<Event>/README.md            (index of downloaded challenges)
+    <CTFD_DOWNLOAD_DIR>/<Event>/.ctfd-mcp-download.json
+
+Paths are never taken from the caller: every component comes from CTFd data
+and is sanitized for Windows and POSIX, so writes stay inside the event folder.
+"""
+
+from __future__ import annotations
+
+import datetime
+import difflib
+import hashlib
+import json
+import os
+import re
+from dataclasses import dataclass
+from html import unescape
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, unquote, urlsplit
+
+import httpx
+
+from .errors import CTFdClientError, NotFoundError
+
+GENERATOR = "ctfd-mcp"
+STATE_FILE = ".ctfd-mcp-download.json"
+PROMPT_START = "<!-- ctfd-challenge:start -->"
+PROMPT_END = "<!-- ctfd-challenge:end -->"
+INSTANCE_TYPES = ("dynamic_docker", "dynamic_check_docker", "k8s", "kube")
+
+_WINDOWS_RESERVED = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+@dataclass(frozen=True)
+class EventInfo:
+    name: str
+    id: str
+    url: str
+
+
+def safe_component(name: Any, fallback: str, max_len: int = 100) -> str:
+    """
+    One path component, readable like the existing workspaces ("Binary
+    Exploitation", "ETCD Forensics_ Attacker's Trace"): case and spaces are
+    kept, separators and Windows-illegal characters become "_".
+    """
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(name or ""))
+    text = re.sub(r"\s+", " ", text).strip().rstrip(". ")
+    if text.startswith("."):  # no hidden folders, no ".."
+        text = "_" + text[1:]
+    if not text.strip("_ "):
+        text = fallback
+    if text.split(".")[0].upper() in _WINDOWS_RESERVED:
+        text = "_" + text
+    return text[:max_len].rstrip(". ") or fallback
+
+
+def event_id_from_url(url: str) -> str:
+    """CTFd has no event id; derive a stable one from the instance URL."""
+    parts = urlsplit(url)
+    host = (parts.netloc or url).replace(":", "-")
+    path = "-".join(p for p in parts.path.split("/") if p)
+    return safe_component(f"{host}-{path}" if path else host, "ctfd")
+
+
+def html_title(html: str) -> str | None:
+    match = re.search(r"<title[^>]*>(.*?)</title>", html or "", re.I | re.S)
+    title = unescape(match.group(1)).strip() if match else ""
+    return re.sub(r"\s+", " ", title) or None
+
+
+def yaml_str(value: Any) -> str:
+    """A YAML double-quoted scalar (JSON strings are valid YAML)."""
+    return json.dumps("" if value is None else str(value), ensure_ascii=False)
+
+
+def _cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ").strip()
+
+
+def _human_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} bytes"
+    for unit in ("KB", "MB", "GB"):
+        size /= 1024
+        if size < 1024 or unit == "GB":
+            return f"{size:.1f} {unit}"
+    return f"{size} bytes"  # pragma: no cover
+
+
+def _link_target(path: str) -> str:
+    return quote(path, safe="/")
+
+
+def _front_matter(fields: dict[str, Any]) -> str:
+    lines = ["---"]
+    for key, value in fields.items():
+        if isinstance(value, bool):
+            rendered = "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            rendered = str(value)
+        else:
+            rendered = yaml_str(value)
+        lines.append(f"{key}: {rendered}")
+    lines.append("---")
+    return "\n".join(lines) + "\n"
+
+
+def _read_front_matter(path: Path) -> dict[str, str]:
+    """The simple `key: value` front matter this module writes."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    match = re.match(r"\A---\s*\n(.*?)\n---\s*\n", text, re.S)
+    if not match:
+        return {}
+    fields = {}
+    for line in match.group(1).splitlines():
+        key, sep, value = line.partition(":")
+        if sep:
+            value = value.strip()
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+            fields[key.strip()] = value
+    return fields
+
+
+def _is_ours(path: Path) -> bool:
+    return not path.exists() or _read_front_matter(path).get("generator") == GENERATOR
+
+
+def _metadata_table(rows: list[tuple[str, Any]]) -> list[str]:
+    lines = ["| Field | Value |", "| --- | --- |"]
+    lines += [f"| {_cell(k)} | {_cell(v)} |" for k, v in rows if v not in (None, "")]
+    return lines
+
+
+def _event_rows(event: EventInfo) -> list[tuple[str, Any]]:
+    return [
+        ("Platform", "CTFd"),
+        ("Event name", event.name),
+        ("Event ID", event.id),
+        ("Event URL", event.url),
+    ]
+
+
+def challenge_url(event: EventInfo, details: dict[str, Any]) -> str:
+    # The CTFd themes open a challenge from the board via #<name>-<id>.
+    return f"{event.url}/challenges#{quote(str(details.get('name') or ''))}-{details.get('id')}"
+
+
+def render_problem_md(
+    event: EventInfo,
+    details: dict[str, Any],
+    files: list[dict[str, Any]],
+    downloaded_at: str,
+) -> str:
+    """problem.md for one challenge, in the rangesio layout (one Q1 section)."""
+    cid = details.get("id")
+    name = details.get("name") or f"Challenge {cid}"
+    category = details.get("category") or "Uncategorized"
+    solved = bool(details.get("solved"))
+    max_attempts = details.get("max_attempts")
+    attempts = details.get("attempts") or 0
+    attempts_text = (
+        f"{attempts} / {max_attempts}" if max_attempts else f"{attempts} (unlimited)"
+    )
+    instance = any(t in (details.get("type") or "").lower() for t in INSTANCE_TYPES)
+
+    front = _front_matter(
+        {
+            "event": event.name,
+            "event_id": event.id,
+            "category": category,
+            "challenge": name,
+            "challenge_id": cid,
+            "points": details.get("value") or 0,
+            "solved": solved,
+            "has_local_files": bool(files),
+            "local_file_count": len(files),
+            "has_instance": instance,
+            "questions": 1,
+            "generator": GENERATOR,
+            "downloaded_at": downloaded_at,
+        }
+    )
+    lines = [f"# {name}", "", "## Metadata", ""]
+    lines += _metadata_table(
+        [*_event_rows(event), ("Category", category), ("Challenges", 1)]
+    )
+    lines += ["", f"## Q1. {name}", "", "### Metadata", ""]
+    lines += _metadata_table(
+        [
+            *_event_rows(event),
+            ("Category", category),
+            ("Challenge #", 1),
+            ("Challenge ID", cid),
+            ("Points", details.get("value") or 0),
+            ("Solves", details.get("solves")),
+            ("Solved", "Yes" if solved else "No"),
+            ("Attempts", attempts_text),
+            ("Type", details.get("type")),
+            (
+                "Tags",
+                ", ".join(
+                    str(t.get("value", t)) if isinstance(t, dict) else str(t)
+                    for t in details.get("tags") or []
+                ),
+            ),
+            ("Author", details.get("attribution")),
+            ("Challenge URL", challenge_url(event, details)),
+        ]
+    )
+
+    description = str(details.get("description") or "").strip()
+    # Organizer-written text must not close the prompt block early.
+    for marker in (PROMPT_START, PROMPT_END):
+        description = description.replace(marker, marker.replace("<!--", "&lt;!--"))
+    lines += [
+        "",
+        PROMPT_START,
+        "### Challenge Prompt",
+        "",
+        description or "_No description._",
+        "",
+    ]
+
+    connection = details.get("connection_info")
+    if connection or instance:
+        lines += ["### Connection", ""]
+        if connection:
+            lines += [str(connection).strip(), ""]
+        if instance:
+            lines += [
+                f"This challenge runs a per-player instance: start it with `start_container` "
+                f"(challenge_id `{cid}`), then use `get_container_status` for the connection "
+                "details and time left.",
+                "",
+            ]
+
+    if files:
+        lines += [
+            "### Attachments",
+            "",
+            "Downloaded locally. Open the listed paths directly.",
+            "",
+        ]
+        for f in files:
+            if f.get("path"):
+                lines.append(
+                    f"- [{f['name']}](<{_link_target(f['path'])}>) — {_human_size(f['size'])}, "
+                    f"SHA-256 `{f['sha256']}`"
+                )
+            else:
+                lines.append(
+                    f"- {f['name']} — not downloaded: {f.get('error', 'unknown error')}"
+                )
+        lines.append("")
+
+    hints = details.get("hints") or []
+    if hints:
+        lines += ["### Hints", ""]
+        for h in hints:
+            title = h.get("title") or f"Hint {h.get('id')}"
+            cost = h.get("cost") or 0
+            price = "free" if not cost else f"costs {cost} points"
+            if h.get("unlocked"):
+                lines.append(f"- **{title}** ({price}): {h.get('content')}")
+            else:
+                lines.append(
+                    f"- **{title}**: locked, {price}. Unlock it in the CTFd UI, then download "
+                    "the challenge again to add it here."
+                )
+        lines.append("")
+
+    lines += [PROMPT_END, "", "### Submission", ""]
+    lines += [
+        f"Submit the flag with the ctfd MCP tool `post_challenge_attempt` (challenge_id `{cid}`).",
+        "Check `get_challenge` for attempts remaining first"
+        + (" (this challenge limits attempts)." if max_attempts else "."),
+        "",
+    ]
+    return front + "\n" + "\n".join(lines).rstrip() + "\n"
+
+
+def render_event_readme(event: EventInfo, state: dict[str, Any]) -> str:
+    """README.md index of the downloaded challenges, grouped by category."""
+    challenges = sorted(
+        state.get("challenges", {}).values(),
+        key=lambda c: (
+            str(c.get("category") or "").lower(),
+            str(c.get("name") or "").lower(),
+        ),
+    )
+    categories = sorted(
+        {str(c.get("category") or "Uncategorized") for c in challenges}, key=str.lower
+    )
+    front = _front_matter(
+        {
+            "event": event.name,
+            "event_id": event.id,
+            "categories": len(categories),
+            "challenges": len(challenges),
+            "generator": GENERATOR,
+        }
+    )
+    lines = [f"# {event.name}", "", "## Metadata", ""]
+    lines += _metadata_table(
+        [
+            *_event_rows(event),
+            ("Categories", len(categories)),
+            ("Challenges downloaded", len(challenges)),
+        ]
+    )
+    lines += ["", "## Table of Contents", ""]
+    for category in categories:
+        lines += [f"### {category}", ""]
+        for c in challenges:
+            if str(c.get("category") or "Uncategorized") != category:
+                continue
+            status = "solved" if c.get("solved") else "unsolved"
+            solves = c.get("solves")
+            solves_text = f", {solves} solves" if solves is not None else ""
+            lines.append(
+                f"- [{c.get('name')}](<{_link_target(c.get('problem') or c['folder'] + '/problem.md')}>) — "
+                f"{c.get('value') or 0} pts{solves_text}, {status}"
+            )
+        lines.append("")
+    return front + "\n" + "\n".join(lines).rstrip() + "\n"
+
+
+def _attachment_name(url: str, index: int) -> str:
+    raw = unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1])
+    return safe_component(raw, f"attachment-{index}", max_len=150)
+
+
+def _same_origin(a: str, b: str) -> bool:
+    pa, pb = urlsplit(a), urlsplit(b)
+    return (pa.scheme, pa.hostname, pa.port) == (pb.scheme, pb.hostname, pb.port)
+
+
+class _TooLarge(Exception):
+    pass
+
+
+class DownloadMixin:
+    """
+    download_challenge for CTFdClient. Relies on CTFdClient for `config`,
+    `_client`, `get_challenge`, `get_challenge_list`.
+    """
+
+    # Transport for attachment hosts other than CTFd itself (tests set this).
+    _download_transport: httpx.AsyncBaseTransport | None = None
+    _event_info: EventInfo | None = None
+
+    async def get_event_info(self) -> EventInfo:
+        """
+        The event's name and id. CTFd keeps its name in an admin-only config, so
+        it is read from the page title; it has no event id, so one is derived
+        from the URL. CTFD_EVENT_NAME / CTFD_EVENT_ID override both.
+        """
+        if self._event_info is None:
+            name = self.config.event_name
+            if not name:
+                try:
+                    page = await self._client.get("/", headers={"Accept": "text/html"})
+                    name = html_title(page.text)
+                except httpx.HTTPError:
+                    name = None
+            self._event_info = EventInfo(
+                name=name or event_id_from_url(self.config.base_url),
+                id=self.config.event_id or event_id_from_url(self.config.base_url),
+                url=self.config.base_url,
+            )
+        return self._event_info
+
+    async def _resolve_challenge_id(
+        self, challenge_id: int | None, name: str | None
+    ) -> int:
+        if challenge_id is not None:
+            return int(challenge_id)
+        if not name or not name.strip():
+            raise CTFdClientError("Pass challenge_id or name.")
+        wanted = name.strip().casefold()
+        challenges = await self.get_challenge_list()
+        matches = [
+            c
+            for c in challenges
+            if str(c.get("name") or "").strip().casefold() == wanted
+        ]
+        if len(matches) > 1:
+            listed = ", ".join(f"id {c['id']} ({c.get('category')})" for c in matches)
+            raise CTFdClientError(
+                f"Several challenges are named {name!r}: {listed}. Pass challenge_id."
+            )
+        if not matches:
+            names = [str(c.get("name")) for c in challenges if not c.get("locked")]
+            close = difflib.get_close_matches(name.strip(), names, n=3, cutoff=0.5)
+            hint = f" Did you mean: {', '.join(close)}?" if close else ""
+            raise NotFoundError(f"No challenge named {name!r}.{hint}")
+        if matches[0].get("locked"):
+            raise CTFdClientError(
+                f"{name!r} (id {matches[0]['id']}) is locked: solve its prerequisite challenges first."
+            )
+        return int(matches[0]["id"])
+
+    async def download_challenge(
+        self, challenge_id: int | None = None, name: str | None = None
+    ) -> dict[str, Any]:
+        """
+        Download a challenge (by id, or by exact name) into
+        <CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/ with problem.md and
+        files/, and refresh the event's README.md index. Safe to re-run: the
+        problem.md is regenerated (new hints, solve counts), unchanged files are
+        kept, and a changed attachment is saved next to the old one.
+        """
+        cid = await self._resolve_challenge_id(challenge_id, name)
+        details = await self.get_challenge(cid)
+        event = await self.get_event_info()
+        now = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
+        downloaded_at = now.isoformat().replace("+00:00", "Z")
+
+        root = Path(
+            self.config.download_dir or Path.home() / "ctfd-downloads"
+        ).expanduser()
+        event_dir = root / safe_component(event.name, safe_component(event.id, "ctfd"))
+        state_path = event_dir / STATE_FILE
+        state = _load_state(state_path, event)
+
+        category = details.get("category") or "Uncategorized"
+        chal_name = details.get("name") or f"Challenge {cid}"
+        previous = state["challenges"].get(str(cid))
+        if previous and previous.get("folder"):
+            rel = Path(previous["folder"])
+        else:
+            rel = Path(safe_component(category, "Uncategorized")) / safe_component(
+                chal_name, f"Challenge {cid}"
+            )
+            taken = {
+                c.get("folder") for k, c in state["challenges"].items() if k != str(cid)
+            }
+            existing_id = _read_front_matter(event_dir / rel / "problem.md").get(
+                "challenge_id"
+            )
+            if rel.as_posix() in taken or (existing_id not in (None, cid, str(cid))):
+                rel = rel.with_name(f"{rel.name} ({cid})")
+        chal_dir = event_dir / rel
+        files_dir = chal_dir / "files"
+        _ensure_inside(chal_dir, event_dir)
+        chal_dir.mkdir(parents=True, exist_ok=True)
+
+        known_hashes: dict[str, str] = dict((previous or {}).get("files") or {})
+        results = []
+        used_names: set[str] = set()
+        for index, url in enumerate(details.get("files") or [], start=1):
+            fname = _attachment_name(url, index)
+            stem, dot, ext = fname.rpartition(".")
+            base_stem, suffix = (stem, dot + ext) if dot and stem else (fname, "")
+            n = 2
+            while fname in used_names:
+                fname = f"{base_stem} ({n}){suffix}"
+                n += 1
+            used_names.add(fname)
+            results.append(
+                await self._download_attachment(
+                    url, files_dir, fname, chal_dir, known_hashes, now
+                )
+            )
+
+        problem_path = chal_dir / "problem.md"
+        warnings = []
+        if _is_ours(problem_path):
+            problem_path.write_text(
+                render_problem_md(event, details, results, downloaded_at),
+                encoding="utf-8",
+            )
+        else:
+            problem_path = chal_dir / "problem.ctfd.md"
+            problem_path.write_text(
+                render_problem_md(event, details, results, downloaded_at),
+                encoding="utf-8",
+            )
+            warnings.append(
+                "problem.md exists and was not written by ctfd-mcp; wrote problem.ctfd.md instead."
+            )
+
+        state["challenges"][str(cid)] = {
+            "name": chal_name,
+            "category": category,
+            "value": details.get("value"),
+            "solves": details.get("solves"),
+            "solved": bool(details.get("solved")),
+            "folder": rel.as_posix(),
+            "problem": (rel / problem_path.name).as_posix(),
+            "downloaded_at": downloaded_at,
+            "files": {r["name"]: r["sha256"] for r in results if r.get("sha256")},
+        }
+        _write_json(state_path, state)
+
+        index_path = event_dir / "README.md"
+        if not _is_ours(index_path):
+            index_path = event_dir / "ctfd-index.md"
+            warnings.append(
+                "README.md exists and was not written by ctfd-mcp; wrote ctfd-index.md instead."
+            )
+        index_path.write_text(render_event_readme(event, state), encoding="utf-8")
+
+        result: dict[str, Any] = {
+            "event": {"name": event.name, "id": event.id, "url": event.url},
+            "challenge": {"id": cid, "name": chal_name, "category": category},
+            "folder": str(chal_dir),
+            "problem_md": str(problem_path),
+            "index": str(index_path),
+            "files": [
+                {
+                    k: v
+                    for k, v in r.items()
+                    if k in ("name", "path", "size", "sha256", "status", "error")
+                }
+                for r in results
+            ],
+        }
+        if warnings:
+            result["warnings"] = warnings
+        return result
+
+    async def _download_attachment(
+        self,
+        url: str,
+        files_dir: Path,
+        fname: str,
+        chal_dir: Path,
+        known_hashes: dict[str, str],
+        now: datetime.datetime,
+    ) -> dict[str, Any]:
+        """Stream one attachment to files/, never overwriting a different file."""
+        limit = int(self.config.max_download_mb * 1024 * 1024)
+        tmp = files_dir / f".{fname}.part"
+        _ensure_inside(tmp, files_dir)
+        files_dir.mkdir(parents=True, exist_ok=True)
+        same_origin = _same_origin(url, self.config.base_url)
+        try:
+            if same_origin:
+                size, digest = await _stream_to(self._client, url, tmp, limit)
+            else:
+                # Other hosts (S3, a CDN) never get CTFd credentials.
+                async with httpx.AsyncClient(
+                    transport=self._download_transport,
+                    follow_redirects=True,
+                    timeout=60,
+                ) as plain:
+                    size, digest = await _stream_to(plain, url, tmp, limit)
+        except _TooLarge:
+            tmp.unlink(missing_ok=True)
+            return {
+                "name": fname,
+                "status": "skipped",
+                "error": f"larger than CTFD_MAX_DOWNLOAD_MB ({self.config.max_download_mb:g} MB)",
+            }
+        except (httpx.HTTPError, OSError, CTFdClientError) as exc:
+            tmp.unlink(missing_ok=True)
+            return {
+                "name": fname,
+                "status": "failed",
+                "error": str(exc) or type(exc).__name__,
+            }
+
+        target = files_dir / fname
+        status = "downloaded"
+        already = next(
+            (
+                files_dir / name
+                for name, sha in known_hashes.items()
+                if sha == digest and (files_dir / name).is_file()
+            ),
+            None,
+        )
+        if already is not None:
+            tmp.unlink(missing_ok=True)
+            target, status = already, "unchanged"
+        elif target.exists():
+            if _sha256(target) == digest:
+                tmp.unlink(missing_ok=True)
+                status = "unchanged"
+            else:
+                # Organizers re-uploaded it: keep the old copy, save the new one beside it.
+                stem, dot, ext = fname.rpartition(".")
+                base_stem, suffix = (stem, dot + ext) if dot and stem else (fname, "")
+                target = (
+                    files_dir / f"{base_stem} (updated {now:%Y-%m-%d %H%M%S}){suffix}"
+                )
+                status = "updated"
+        if status != "unchanged":
+            os.replace(tmp, target)
+        return {
+            "name": target.name,
+            "path": target.relative_to(chal_dir).as_posix(),
+            "size": size,
+            "sha256": digest,
+            "status": status,
+        }
+
+
+async def _stream_to(
+    client: httpx.AsyncClient, url: str, tmp: Path, limit: int
+) -> tuple[int, str]:
+    hasher = hashlib.sha256()
+    size = 0
+    async with client.stream("GET", url, follow_redirects=True) as response:
+        if response.status_code != 200:
+            raise CTFdClientError(f"HTTP {response.status_code} downloading attachment")
+        declared = response.headers.get("Content-Length")
+        if declared and declared.isdigit() and int(declared) > limit:
+            raise _TooLarge()
+        with tmp.open("wb") as handle:
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > limit:
+                    raise _TooLarge()
+                hasher.update(chunk)
+                handle.write(chunk)
+    return size, hasher.hexdigest()
+
+
+def _sha256(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def _ensure_inside(path: Path, root: Path) -> None:
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise CTFdClientError(f"Refusing to write outside {root}: {path}")
+
+
+def _load_state(path: Path, event: EventInfo) -> dict[str, Any]:
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state.get("challenges"), dict):
+        state["challenges"] = {}
+    state.update(
+        generator=GENERATOR,
+        event={"name": event.name, "id": event.id, "url": event.url},
+    )
+    return state
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(
+        json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    os.replace(tmp, path)

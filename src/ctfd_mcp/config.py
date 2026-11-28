@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -25,6 +26,11 @@ class Config:
     username: str | None = None
     password: str | None = None
     user_agent: str | None = None
+    # download_challenge: workspace root, event naming, per-file size cap.
+    download_dir: Path | None = None
+    event_name: str | None = None
+    event_id: str | None = None
+    max_download_mb: float = 500.0
 
     @property
     def auth_header(self) -> dict[str, str]:
@@ -55,6 +61,8 @@ def load_config() -> Config:
     connect_timeout = _parse_timeout("CTFD_CONNECT_TIMEOUT")
     read_timeout = _parse_timeout("CTFD_READ_TIMEOUT")
     user_agent = os.getenv("CTFD_USER_AGENT")
+    download_dir = os.getenv("CTFD_DOWNLOAD_DIR")
+    max_download_mb = os.getenv("CTFD_MAX_DOWNLOAD_MB")
 
     if not base_url:
         raise ConfigError(
@@ -83,6 +91,13 @@ def load_config() -> Config:
     if not user_agent:
         user_agent = DEFAULT_USER_AGENT
 
+    try:
+        max_mb = float(max_download_mb) if max_download_mb else 500.0
+    except ValueError as exc:
+        raise ConfigError("CTFD_MAX_DOWNLOAD_MB must be a number (megabytes).") from exc
+    if max_mb <= 0:
+        raise ConfigError("CTFD_MAX_DOWNLOAD_MB must be greater than 0.")
+
     return Config(
         base_url.rstrip("/"),
         token.strip() if token else None,
@@ -94,4 +109,10 @@ def load_config() -> Config:
         username=username.strip() if username else None,
         password=password.strip() if password else None,
         user_agent=user_agent,
+        download_dir=Path(download_dir.strip()).expanduser()
+        if download_dir and download_dir.strip()
+        else Path.home() / "ctfd-downloads",
+        event_name=(os.getenv("CTFD_EVENT_NAME") or "").strip() or None,
+        event_id=(os.getenv("CTFD_EVENT_ID") or "").strip() or None,
+        max_download_mb=max_mb,
     )

@@ -41,6 +41,7 @@ Tests are grouped by area:
 | `tests/test_hints.py` | `get_challenge_hints`, `get_hint` |
 | `tests/test_notifications.py` | `get_notification_list` |
 | `tests/test_scoreboard.py` | `get_scoreboard_list` (your position), `get_scoreboard_detail`, `my_progress` |
+| `tests/test_downloads.py` | `download_challenge` workspace, re-downloads, safe paths |
 | `tests/test_containers.py` | ctfd-whale, ctfd-owl and k8s instances |
 | `tests/test_http.py` | error mapping, trimmed error bodies, GET retries |
 | `tests/test_server.py` | MCP tool wrappers, error formatting, the challenge resource |
@@ -53,6 +54,7 @@ Tests are grouped by area:
 | `ctfd_mcp/server.py` | MCP tools and resources (FastMCP) |
 | `ctfd_mcp/ctfd_client.py` | `CTFdClient`: auth, requests and the challenge/scoreboard API |
 | `ctfd_mcp/containers.py` | instance backends, mixed into `CTFdClient` |
+| `ctfd_mcp/downloads.py` | `download_challenge` and the problem.md / README.md rendering, mixed into `CTFdClient` |
 | `ctfd_mcp/responses.py` | reading and classifying CTFd responses (`_raise_for_status`, ...) |
 | `ctfd_mcp/errors.py` | exceptions |
 | `ctfd_mcp/config.py` | environment/config loading |

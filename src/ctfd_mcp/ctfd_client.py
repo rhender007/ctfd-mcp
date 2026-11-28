@@ -9,6 +9,7 @@ import httpx
 
 from .config import DEFAULT_USER_AGENT, Config
 from .containers import ContainerMixin
+from .downloads import DownloadMixin
 from .errors import (
     AuthError,
     CTFdClientError,
@@ -63,7 +64,7 @@ def _parse_datetime(value: Any) -> datetime.datetime | None:
     return parsed
 
 
-class CTFdClient(ContainerMixin):
+class CTFdClient(ContainerMixin, DownloadMixin):
     """Thin async wrapper over the CTFd REST API for user-level actions."""
 
     def __init__(self, config: Config, timeout: float | httpx.Timeout | None = None):
@@ -295,6 +296,7 @@ class CTFdClient(ContainerMixin):
             "tags": data.get("tags") or [],
             "files": [self._full_url(f) for f in data.get("files") or []],
             "requirements": data.get("requirements"),
+            "attribution": data.get("attribution"),
             "solves": data.get("solves"),
             **_attempt_counts(data.get("attempts"), data.get("max_attempts")),
             "hints": [_normalize_hint(h) for h in data.get("hints") or []],

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from ctfd_mcp.config import DEFAULT_USER_AGENT, ConfigError, _parse_timeout, load_config
@@ -145,3 +147,43 @@ def test_user_agent_override(monkeypatch: pytest.MonkeyPatch):
         },
     )
     assert cfg.user_agent == "custom-agent/1.0"
+
+
+def test_download_settings_defaults_and_overrides(monkeypatch, tmp_path):
+    monkeypatch.setattr("ctfd_mcp.config.load_dotenv", lambda: None)
+    for key in (
+        "CTFD_DOWNLOAD_DIR",
+        "CTFD_EVENT_NAME",
+        "CTFD_EVENT_ID",
+        "CTFD_MAX_DOWNLOAD_MB",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("CTFD_URL", "https://ctfd.example.com")
+    monkeypatch.setenv("CTFD_TOKEN", "t")
+
+    cfg = load_config()
+    assert cfg.download_dir == Path.home() / "ctfd-downloads"
+    assert cfg.event_name is None and cfg.event_id is None
+    assert cfg.max_download_mb == 500.0
+
+    monkeypatch.setenv("CTFD_DOWNLOAD_DIR", str(tmp_path))
+    monkeypatch.setenv("CTFD_EVENT_NAME", " BSides 2026 ")
+    monkeypatch.setenv("CTFD_EVENT_ID", "ctftime-1234")
+    monkeypatch.setenv("CTFD_MAX_DOWNLOAD_MB", "50")
+    cfg = load_config()
+    assert cfg.download_dir == tmp_path
+    assert (cfg.event_name, cfg.event_id, cfg.max_download_mb) == (
+        "BSides 2026",
+        "ctftime-1234",
+        50.0,
+    )
+
+
+@pytest.mark.parametrize("value", ["lots", "0", "-5"])
+def test_invalid_max_download_mb(monkeypatch, value):
+    monkeypatch.setattr("ctfd_mcp.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("CTFD_URL", "https://ctfd.example.com")
+    monkeypatch.setenv("CTFD_TOKEN", "t")
+    monkeypatch.setenv("CTFD_MAX_DOWNLOAD_MB", value)
+    with pytest.raises(ConfigError, match="CTFD_MAX_DOWNLOAD_MB"):
+        load_config()

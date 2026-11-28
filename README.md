@@ -84,6 +84,7 @@ CTFD_TOKEN = "your_user_token"
 - `post_challenge_attempt(challenge_id, flag)` — attempt a flag; returns CTFd's `status` and `message` (see [Flag submission results](#flag-submission-results)).
 - `get_user_private_submissions(challenge_id, limit?)` — your past submissions for a challenge, newest first: the flag you typed (`provided`), its result (`type`) and `date`; in team mode the team's, with the submitting `user`. Check it before guessing on a challenge with limited attempts, so a wrong flag is not sent twice. Organizers must enable CTFd's `view_self_submissions` setting (off by default); otherwise it returns `enabled: false`. CTFd caches the list for up to 60 seconds.
 - `get_challenge_solution(challenge_id)` — the organizers' published solution (write-up) for a challenge, CTFd 3.8+: `available`, `unlocked`, `state` and `content` (cut at 20,000 characters, with `truncated` and `length` when longer). Some events publish solutions to everyone (`state: "visible"`), some only after you solve the challenge (`state: "solved"`). CTFd only sends the content after you unlock the solution in its UI: that is free and does not affect scoring, but CTFd records it, so like hints this server never unlocks it. Until then `unlocked` is `false` with a `message`.
+- `download_challenge(challenge_id?, name?)` — download a challenge, by id or by exact name (case-insensitive), into a local workspace with `problem.md` and its attachments (see [Downloading challenges](#downloading-challenges)). Returns the local paths and each file's status.
 - `start_container(challenge_id)` — unified start; auto-detects dynamic_docker, ctfd-owl or k8s `/api/v1/k8s`.
 - `stop_container(container_id?, challenge_id?)` — unified stop; whale can be stopped with just `container_id`, owl/k8s need `challenge_id`.
 - `get_scoreboard_list(limit?, neighbors?)` — standings (`pos`, `name`, `score`, `account_id`, `account_type`, plus `bracket` and team `members` when present). Returns the top `limit` entries (default 10; `0` or `null` for all), `total` (the full number of ranked accounts) and your own position (see [Your position on the scoreboard](#your-position-on-the-scoreboard)).
@@ -94,6 +95,31 @@ CTFD_TOKEN = "your_user_token"
 Attachments are returned as absolute URLs in `files`; the client/host can fetch them directly.
 
 To see what is left to solve, combine `my_progress()` with `get_challenge_list(only_unsolved=true)`.
+
+## Downloading challenges
+
+`download_challenge` builds the same workspace layout as the rangesio downloader, from what CTFd exposes:
+
+```
+<CTFD_DOWNLOAD_DIR>/<Event>/README.md                  index of downloaded challenges, by category
+<CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/problem.md
+<CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/files/<attachments>
+```
+
+- `problem.md` has YAML front matter (`event`, `event_id`, `category`, `challenge`, `challenge_id`, `points`, `solved`, ...), a Metadata table, and one `## Q1.` section with the challenge's own Metadata (event name, ID and URL, points, solves, attempts, type, tags, author, challenge URL), the prompt between `<!-- ctfd-challenge:start -->` / `<!-- ctfd-challenge:end -->`, connection info, attachments (local link, size, SHA-256), hints (unlocked ones with their content, locked ones with their cost) and how to submit. ctf-writeup reads it as question 1.
+- Signed attachment URLs are not written to disk: anyone holding one can download the file.
+- Re-running is safe. `problem.md` and the index are regenerated (new hints, solve counts), unchanged attachments are kept, and an attachment the organizers changed is saved next to the old copy as `<name> (updated <date>)`. A `problem.md` or `README.md` you wrote yourself is never overwritten: the tool writes `problem.ctfd.md` / `ctfd-index.md` instead.
+- Folder names keep their case and spaces; characters Windows does not allow become `_`. Paths always come from CTFd data, never from the caller, so nothing is written outside the event folder.
+- Attachments on other hosts (S3, a CDN) are downloaded without CTFd credentials.
+
+CTFd has no event ID and keeps its name in an admin-only setting, so the event name is read from the site's page title and the ID is derived from `CTFD_URL` (`ctf.example.com`). Settings:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CTFD_DOWNLOAD_DIR` | `~/ctfd-downloads` | Workspace root; each event gets a folder in it |
+| `CTFD_EVENT_NAME` | page title | Event name (and folder name) |
+| `CTFD_EVENT_ID` | from `CTFD_URL` | Event ID, for example a CTFtime ID |
+| `CTFD_MAX_DOWNLOAD_MB` | `500` | Larger attachments are skipped and reported |
 
 ## Tool names and the CTFd API
 
@@ -114,6 +140,7 @@ Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd 
 | `get_notification_list` | `GET /api/v1/notifications` (the spec misspells the operation ID as `get_notificantion_list`) |
 | `check_auth` | `GET /api/v1/users/me`, reported as a status; with token auth also `GET /api/v1/tokens` |
 | `my_progress` | `GET /api/v1/users/me` and `/users/me/solves`, or `/teams/me` and `/teams/me/solves` in team mode |
+| `download_challenge` | `GET /api/v1/challenges` (to find a name), `GET /api/v1/challenges/{challenge_id}`, the signed attachment URLs, and the site's page title for the event name |
 | `start_container` / `stop_container` | Plugin endpoints: ctfd-whale `/api/v1/containers`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/*` |
 
 Renamed in 0.2.0: `list_challenges` -> `get_challenge_list`, `challenge_details` -> `get_challenge`, `submit_flag` -> `post_challenge_attempt`. Update any permission rules that name them, for example `mcp__ctfd__submit_flag`.

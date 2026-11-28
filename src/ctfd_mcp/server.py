@@ -248,6 +248,19 @@ async def get_notification_list(since_id: int | None = None, limit: int | None =
     return await client.get_notification_list(since_id=since_id, limit=limit)
 
 
+@_ctfd_tool(
+    "Download a challenge, by challenge_id or by exact name (case-insensitive), into "
+    "<CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/: problem.md (event name and "
+    "ID, metadata, prompt, connection, attachment links with SHA-256, hints, how to "
+    "submit) plus files/ with the attachments, and refresh the event's README.md "
+    "index. Re-running refreshes problem.md and keeps unchanged files; a changed "
+    "attachment is saved next to the old copy. Returns the local paths."
+)
+async def download_challenge(challenge_id: int | None = None, name: str | None = None):
+    client = await _get_client()
+    return await client.download_challenge(challenge_id=challenge_id, name=name)
+
+
 @_ctfd_tool("Unified start: detects plugin (whale/ctfd-owl/k8s) and starts container.")
 async def start_container(challenge_id: int):
     client = await _get_client()
