@@ -42,7 +42,8 @@ Tests are grouped by area:
 | `tests/test_notifications.py` | `get_notification_list` |
 | `tests/test_scoreboard.py` | `get_scoreboard_list` (your position), `get_scoreboard_detail`, `my_progress` |
 | `tests/test_downloads.py` | `download_challenge` workspace, re-downloads, safe paths |
-| `tests/test_containers.py` | ctfd-whale, ctfd-owl and k8s instances |
+| `tests/test_containers.py` | ctfd-whale (legacy API), ctfd-owl and k8s start/stop flows |
+| `tests/test_instances.py` | instance status, start, extend and stop for each plugin |
 | `tests/test_http.py` | error mapping, trimmed error bodies, GET retries |
 | `tests/test_server.py` | MCP tool wrappers, error formatting, the challenge resource |
 | `tests/test_config.py` | environment/config loading |

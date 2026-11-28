@@ -85,8 +85,10 @@ CTFD_TOKEN = "your_user_token"
 - `get_user_private_submissions(challenge_id, limit?)` — your past submissions for a challenge, newest first: the flag you typed (`provided`), its result (`type`) and `date`; in team mode the team's, with the submitting `user`. Check it before guessing on a challenge with limited attempts, so a wrong flag is not sent twice. Organizers must enable CTFd's `view_self_submissions` setting (off by default); otherwise it returns `enabled: false`. CTFd caches the list for up to 60 seconds.
 - `get_challenge_solution(challenge_id)` — the organizers' published solution (write-up) for a challenge, CTFd 3.8+: `available`, `unlocked`, `state` and `content` (cut at 20,000 characters, with `truncated` and `length` when longer). Some events publish solutions to everyone (`state: "visible"`), some only after you solve the challenge (`state: "solved"`). CTFd only sends the content after you unlock the solution in its UI: that is free and does not affect scoring, but CTFd records it, so like hints this server never unlocks it. Until then `unlocked` is `false` with a `message`.
 - `download_challenge(challenge_id?, name?)` — download a challenge, by id or by exact name (case-insensitive), into a local workspace with `problem.md` and its attachments (see [Downloading challenges](#downloading-challenges)). Returns the local paths and each file's status.
-- `start_container(challenge_id)` — unified start; auto-detects dynamic_docker, ctfd-owl or k8s `/api/v1/k8s`.
-- `stop_container(container_id?, challenge_id?)` — unified stop; whale can be stopped with just `container_id`, owl/k8s need `challenge_id`.
+- `start_container(challenge_id)` — start your per-player instance and return its status (see [Challenge instances](#challenge-instances)).
+- `get_container_status(challenge_id)` — whether your instance is running, how to connect (`connection_info`) and how long it has left (`remaining_seconds`, `expires_at`).
+- `extend_container(challenge_id)` — extend (renew) your instance's time and return its new status. ctfd-whale and ctfd-owl only.
+- `stop_container(challenge_id?, container_id?)` — stop your instance, by `challenge_id`. `container_id` is only needed for the legacy `/api/v1/containers` plugin.
 - `get_scoreboard_list(limit?, neighbors?)` — standings (`pos`, `name`, `score`, `account_id`, `account_type`, plus `bracket` and team `members` when present). Returns the top `limit` entries (default 10; `0` or `null` for all), `total` (the full number of ranked accounts) and your own position (see [Your position on the scoreboard](#your-position-on-the-scoreboard)).
 - `get_scoreboard_detail(count?, recent?, bracket_id?)` — the top `count` accounts (default 10, max 50) with their solve timelines: `solve_count`, `last_solve` and the `recent` latest solves (default 3) with challenge names, to see what the leaders are solving right now. Awards are not counted as solves. Your own row is marked `"me": true` (your team's in team mode). `bracket_id` limits it to one bracket.
 - `my_progress()` — your `user` (id, name, score, place), your `team` in team mode, and your solves (`challenge_id`, `name`, `category`, `value`, `date`) with `solve_count` and `solves_by_category`. `solves_scope` says whether the solves are the user's or the team's.
@@ -121,6 +123,25 @@ CTFd has no event ID and keeps its name in an admin-only setting, so the event n
 | `CTFD_EVENT_ID` | from `CTFD_URL` | Event ID, for example a CTFtime ID |
 | `CTFD_MAX_DOWNLOAD_MB` | `500` | Larger attachments are skipped and reported |
 
+## Challenge instances
+
+Challenges with a per-player instance are served by a plugin, chosen from the challenge type:
+
+| Type | Plugin | Routes used | Status | Start / stop | Extend |
+|---|---|---|---|---|---|
+| `dynamic_docker` | ctfd-whale ([frankli0324](https://github.com/frankli0324/ctfd-whale)) | `/api/v1/plugins/ctfd-whale/container?challenge_id=` | yes | yes | yes |
+| `dynamic_docker` | ctfd-whale ([glzjin](https://github.com/glzjin/CTFd-Whale), original) | `/plugins/ctfd-whale/container?challenge_id=` | yes | yes | yes |
+| `dynamic_docker` | legacy containers API | `POST /api/v1/containers`, `DELETE /api/v1/containers/{container_id}` | no | yes | no |
+| `dynamic_check_docker` | ctfd-owl | `/plugins/ctfd-owl/container?challenge_id=` | yes | yes | yes |
+| type containing `k8s` | Kubernetes-style | `/api/v1/k8s/{create,get,delete}` (multipart form) | yes | yes | no |
+
+For `dynamic_docker`, the whale routes are tried in the order above (the one that answers is remembered), then the legacy API, then `/api/v1/k8s`, since some events keep the type while serving instances from k8s.
+
+- Status is normalized: `running`, `connection_info` (`nc host port`, `host:port` or a URL), and `remaining_seconds` / `expires_at` (k8s: `expires_at` and `extend_available`). When your one running instance belongs to another challenge, `running` is `false` with a `message` saying so.
+- The plugins usually allow one instance per player, about one start/extend/stop request per minute, and a limited number of renewals; their refusals come back as errors with the plugin's message (`Request Too Fast!`, `Max renewal count exceed.`).
+- Extending k8s instances is not supported: the plugin's extend endpoint is not documented, and this server does not guess endpoints that change state. Use the CTFd UI.
+- The whale and owl request and response formats come from the plugins' source; none of these plugins run in the stock CTFd image, so they are tested against those formats rather than a live plugin.
+
 ## Tool names and the CTFd API
 
 Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd API docs](https://docs.ctfd.io/docs/api/redoc/). The others combine several endpoints or call plugin endpoints, so they keep descriptive names.
@@ -141,7 +162,7 @@ Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd 
 | `check_auth` | `GET /api/v1/users/me`, reported as a status; with token auth also `GET /api/v1/tokens` |
 | `my_progress` | `GET /api/v1/users/me` and `/users/me/solves`, or `/teams/me` and `/teams/me/solves` in team mode |
 | `download_challenge` | `GET /api/v1/challenges` (to find a name), `GET /api/v1/challenges/{challenge_id}`, the signed attachment URLs, and the site's page title for the event name |
-| `start_container` / `stop_container` | Plugin endpoints: ctfd-whale `/api/v1/containers`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/*` |
+| `start_container` / `get_container_status` / `extend_container` / `stop_container` | Plugin endpoints, by challenge type: ctfd-whale `/api/v1/plugins/ctfd-whale/container` or `/plugins/ctfd-whale/container`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/{create,get,delete}` (see [Challenge instances](#challenge-instances)) |
 
 Renamed in 0.2.0: `list_challenges` -> `get_challenge_list`, `challenge_details` -> `get_challenge`, `submit_flag` -> `post_challenge_attempt`. Update any permission rules that name them, for example `mcp__ctfd__submit_flag`.
 
@@ -216,9 +237,7 @@ CTFd instances often struggle in the first minutes of an event. Read-only reques
 
 ## Notes and troubleshooting
 
-- Dynamic containers require the ctfd-whale (dynamic_docker) plugin on the target CTFd; otherwise `/api/v1/containers` returns 404.
-- Owl challenges (`dynamic_check_docker`) use a different endpoint: `/plugins/ctfd-owl/container?challenge_id=<id>`. They usually require a session cookie, and some setups require a CSRF token; set `CTFD_CSRF_TOKEN` if needed.
-- Some events expose Kubernetes-backed instances at `/api/v1/k8s/{get,create,delete}` with multipart form data; the client will try these when the challenge type includes `k8s` (or when a dynamic_docker endpoint is missing).
+- Instance tools need the event's instance plugin; see [Challenge instances](#challenge-instances). With a token, requests to plugin routes (`/plugins/...`) are sent as JSON, since CTFd only accepts token auth on JSON requests. Some owl setups still require a session cookie and a CSRF token; set `CTFD_SESSION` / `CTFD_CSRF_TOKEN` if needed.
 - If the server redirects you to `/login` (302) when using a token, switch to a browser session cookie: set `CTFD_SESSION` from the `session` cookie after logging in. `check_auth()` reports this case as `auth_failed` with the redirect target in `message`.
 - The client now supports logging in with `CTFD_USERNAME` and `CTFD_PASSWORD`; these fields take precedence over stale tokens/sessions.
 - Auth priority: username/password first, then token, then session cookie. Lower-priority credentials are ignored when a higher-priority option is present.

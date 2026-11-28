@@ -91,6 +91,8 @@ def _body_message(body: dict[str, Any]) -> str | None:
         return str(data["message"])
     if body.get("message"):
         return str(body["message"])
+    if body.get("msg"):  # ctfd-whale (glzjin) and ctfd-owl
+        return str(body["msg"])
     errors = body.get("errors")
     if isinstance(errors, dict):
         for value in errors.values():

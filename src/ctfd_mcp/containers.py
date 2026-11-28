@@ -5,12 +5,64 @@ and Kubernetes-style /api/v1/k8s endpoints.
 
 from __future__ import annotations
 
+import datetime
 from typing import Any
 
 import httpx
 
-from .errors import AuthError, CTFdClientError, NotFoundError, RateLimitError
+from .errors import (
+    AuthError,
+    CTFdClientError,
+    ForbiddenError,
+    NotFoundError,
+    RateLimitError,
+)
 from .responses import _raise_for_status, _redirected_to_login
+
+# frankli0324/ctfd-whale (current) first, then the original glzjin/CTFd-Whale.
+WHALE_PATHS = ("/api/v1/plugins/ctfd-whale/container", "/plugins/ctfd-whale/container")
+OWL_PATH = "/plugins/ctfd-owl/container"
+
+
+class _NoWhaleRoutes(Exception):
+    """Neither ctfd-whale route exists on this CTFd."""
+
+
+def _route_missing(exc: NotFoundError) -> bool:
+    """A 404 because the route does not exist, not a plugin's own 'not found'."""
+    return "CTFd said" not in str(exc)
+
+
+def _plugin_message(payload: dict[str, Any]) -> str | None:
+    message = payload.get("message") or payload.get("msg")
+    return str(message) if message else None
+
+
+def _instance_status(
+    backend: str,
+    challenge_id: Any,
+    running: bool,
+    connection_info: Any,
+    remaining: Any,
+    **extra: Any,
+) -> dict[str, Any]:
+    status: dict[str, Any] = {
+        "challenge_id": challenge_id,
+        "backend": backend,
+        "running": running,
+        "connection_info": connection_info if running else None,
+    }
+    if running and isinstance(remaining, (int, float)):
+        seconds = max(int(remaining), 0)
+        expires = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+            seconds=seconds
+        )
+        status["remaining_seconds"] = seconds
+        status["expires_at"] = (
+            expires.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        )
+    status.update({k: v for k, v in extra.items() if v is not None})
+    return status
 
 
 class ContainerMixin:
@@ -20,6 +72,8 @@ class ContainerMixin:
     Relies on CTFdClient for `config`, `_client`, `_request`, `get_challenge`,
     login and CSRF state.
     """
+
+    _whale_path: str | None = None
 
     async def start_dynamic_container(self, challenge_id: int) -> dict[str, Any]:
         """Start a dynamic_docker instance (ctfd-whale)."""
@@ -281,6 +335,8 @@ class ContainerMixin:
         )
         if not connection_info and conntype and host and port:
             connection_info = f"{conntype}://{host}:{port}"
+        if not connection_info and data.get("domain"):
+            connection_info = f"http://{data['domain']}"
 
         return {
             "id": data.get("id") or container_info.get("id"),
@@ -349,76 +405,238 @@ class ContainerMixin:
             }
         )
 
-    async def start_container(self, challenge_id: int) -> dict[str, Any]:
-        """
-        Unified start: detects challenge type and calls the appropriate backend.
-        - dynamic_docker -> ctfd-whale /api/v1/containers
-        - dynamic_check_docker -> ctfd-owl /plugins/ctfd-owl/container
-        - k8s-backed -> /api/v1/k8s (form-based)
-        """
+    # --- unified instance API -------------------------------------------------
+
+    async def _instance_backend(self, challenge_id: int) -> str:
+        """Which plugin runs this challenge's instances, from its challenge type."""
         details = await self.get_challenge(challenge_id)
         ctype = (details.get("type") or "").lower()
         if self._is_k8s_type(ctype):
-            return await self.start_k8s_container(challenge_id)
+            return "k8s"
         if ctype == "dynamic_docker":
+            return "ctfd-whale"
+        if ctype == "dynamic_check_docker":
+            return "ctfd-owl"
+        raise CTFdClientError(
+            f"Challenge {challenge_id} (type '{ctype or 'unknown'}') has no per-player "
+            "instance: only dynamic_docker (ctfd-whale), dynamic_check_docker "
+            "(ctfd-owl) and k8s challenges do."
+        )
+
+    async def get_container_status(self, challenge_id: int) -> dict[str, Any]:
+        """
+        Whether your instance for a challenge is running, how to connect, and how
+        long it has left (remaining_seconds / expires_at).
+        """
+        backend = await self._instance_backend(challenge_id)
+        if backend == "ctfd-owl":
+            return await self._owl_status(challenge_id)
+        if backend == "ctfd-whale":
+            try:
+                return await self._whale_status(challenge_id)
+            except _NoWhaleRoutes:
+                pass  # some events expose dynamic challenges via /api/v1/k8s
+        return self._k8s_status(await self._get_k8s_container(challenge_id))
+
+    async def start_container(self, challenge_id: int) -> dict[str, Any]:
+        """
+        Start your instance for a challenge and return its status.
+        - dynamic_docker -> ctfd-whale (current and original routes, then the
+          legacy /api/v1/containers, then /api/v1/k8s)
+        - dynamic_check_docker -> ctfd-owl /plugins/ctfd-owl/container
+        - k8s-backed -> /api/v1/k8s (form-based)
+        """
+        backend = await self._instance_backend(challenge_id)
+        if backend == "k8s":
+            return await self.start_k8s_container(challenge_id)
+        if backend == "ctfd-owl":
+            return await self.start_owl_container(challenge_id)
+        try:
+            payload = await self._whale_request("POST", challenge_id)
+        except _NoWhaleRoutes:
             try:
                 return await self.start_dynamic_container(challenge_id)
             except NotFoundError:
                 # Some events expose dynamic challenges via /api/v1/k8s while keeping the same type.
                 return await self.start_k8s_container(challenge_id)
-        if ctype == "dynamic_check_docker":
-            return await self.start_owl_container(challenge_id)
-        raise CTFdClientError(
-            f"Unsupported challenge type '{ctype}' for container start."
-        )
+        status = await self._whale_status(challenge_id)
+        return self._trim_none({**status, "message": _plugin_message(payload)})
+
+    async def extend_container(self, challenge_id: int) -> dict[str, Any]:
+        """
+        Extend (renew) your instance's time and return its new status. The
+        plugins cap how many times an instance can be renewed, and rate-limit
+        requests (about one per minute).
+        """
+        backend = await self._instance_backend(challenge_id)
+        if backend == "ctfd-owl":
+            payload = await self._request(
+                "PATCH",
+                OWL_PATH,
+                params={"challenge_id": challenge_id},
+                json={},
+                headers=self._owl_headers(),
+            )
+            status = await self._owl_status(challenge_id)
+        elif backend == "ctfd-whale":
+            try:
+                payload = await self._whale_request("PATCH", challenge_id)
+            except _NoWhaleRoutes:
+                raise CTFdClientError(
+                    "This event's dynamic_docker plugin has no ctfd-whale renew route; "
+                    "extend the instance in the CTFd UI."
+                ) from None
+            status = await self._whale_status(challenge_id)
+        else:
+            raise CTFdClientError(
+                "Extending k8s instances is not supported: the plugin's extend endpoint "
+                "is not documented. Use the CTFd UI; get_container_status shows "
+                "extend_available."
+            )
+        return self._trim_none({**status, "message": _plugin_message(payload)})
 
     async def stop_container(
         self, *, container_id: int | None = None, challenge_id: int | None = None
     ) -> dict[str, Any]:
         """
-        Unified stop:
-        - dynamic_docker: requires container_id
-        - dynamic_check_docker (owl): uses challenge_id
-        - k8s-backed: uses challenge_id
-        If no challenge_id is given, assumes dynamic_docker and stops by container_id.
+        Stop your instance.
+        - ctfd-whale: by challenge_id (or container_id for the legacy
+          /api/v1/containers API)
+        - ctfd-owl and k8s: by challenge_id
+        With only a container_id, uses the legacy /api/v1/containers API.
         """
         if container_id is None and challenge_id is None:
             raise CTFdClientError(
-                "Provide container_id or challenge_id to stop a container."
+                "Provide challenge_id (or container_id) to stop a container."
             )
+        if challenge_id is None:
+            return await self.stop_dynamic_container(container_id)
 
-        ctype: str | None = None
-        if challenge_id is not None:
-            details = await self.get_challenge(challenge_id)
-            ctype = (details.get("type") or "").lower()
-
-        if self._is_k8s_type(ctype):
-            if challenge_id is None:
-                raise CTFdClientError("k8s stop requires challenge_id.")
+        backend = await self._instance_backend(challenge_id)
+        if backend == "k8s":
             return await self.stop_k8s_container(challenge_id)
-        if ctype == "dynamic_docker":
-            if container_id is None:
-                raise CTFdClientError("dynamic_docker stop requires container_id.")
+        if backend == "ctfd-owl":
+            return await self.stop_owl_container(challenge_id)
+        try:
+            payload = await self._whale_request("DELETE", challenge_id)
+            return self._trim_none(
+                {
+                    "challenge_id": challenge_id,
+                    "backend": "ctfd-whale",
+                    "status": "stopped",
+                    "message": _plugin_message(payload),
+                }
+            )
+        except _NoWhaleRoutes:
+            pass
+        if container_id is not None:
             try:
                 return await self.stop_dynamic_container(container_id)
             except NotFoundError:
-                if challenge_id is not None:
-                    return await self.stop_k8s_container(challenge_id)
+                pass
+        return await self.stop_k8s_container(challenge_id)
+
+    # --- ctfd-whale ------------------------------------------------------------
+
+    async def _whale_request(self, method: str, challenge_id: int) -> dict[str, Any]:
+        """
+        Call ctfd-whale's player route: frankli0324/ctfd-whale serves
+        /api/v1/plugins/ctfd-whale/container, the original glzjin/CTFd-Whale
+        /plugins/ctfd-whale/container. The route that answers is remembered.
+        """
+        kwargs: dict[str, Any] = {"params": {"challenge_id": challenge_id}}
+        if method != "GET":
+            # A JSON body lets CTFd check the CSRF header for session logins.
+            kwargs["json"] = {}
+        paths = [self._whale_path] if self._whale_path else list(WHALE_PATHS)
+        for path in paths:
+            try:
+                payload = await self._request(method, path, **kwargs)
+            except NotFoundError as exc:
+                if _route_missing(exc):
+                    continue
                 raise
-        if ctype == "dynamic_check_docker":
-            if challenge_id is None:
-                raise CTFdClientError("ctfd-owl stop requires challenge_id.")
-            return await self.stop_owl_container(challenge_id)
+            self._whale_path = path
+            return payload
+        raise _NoWhaleRoutes()
 
-        if ctype:
-            raise CTFdClientError(
-                f"Unsupported challenge type '{ctype}' for container stop."
+    async def _whale_status(self, challenge_id: int) -> dict[str, Any]:
+        try:
+            payload = await self._whale_request("GET", challenge_id)
+        except ForbiddenError as exc:
+            # frankli0324: "Container already started but not from this challenge"
+            return _instance_status(
+                "ctfd-whale", challenge_id, False, None, None, message=str(exc)
             )
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        access = data.get("user_access")  # frankli0324
+        if (
+            not access
+        ):  # glzjin: {"type": "http", "domain"} or {"type": "redirect", "ip", "port"}
+            if data.get("domain"):
+                access = (
+                    f"http://{data['domain']}"
+                    if data.get("type") == "http"
+                    else str(data["domain"])
+                )
+            elif data.get("ip") and data.get("port"):
+                access = f"{data['ip']}:{data['port']}"
+        remaining = data.get("remaining_time")
+        running = bool(access) or isinstance(remaining, (int, float))
+        message = None
+        if not running and data == {} and payload == {}:
+            message = (
+                "An instance is running for another challenge."  # glzjin answers {}
+            )
+        return _instance_status(
+            "ctfd-whale",
+            challenge_id,
+            running,
+            access,
+            remaining,
+            message=message,
+            raw=data or None,
+        )
 
-        # No challenge_id was provided; default to whale-style stop by container_id.
-        if container_id is None:
-            raise CTFdClientError("dynamic_docker stop requires container_id.")
-        return await self.stop_dynamic_container(container_id)
+    # --- ctfd-owl and k8s status -------------------------------------------------
+
+    async def _owl_status(self, challenge_id: int) -> dict[str, Any]:
+        payload = await self._request(
+            "GET",
+            OWL_PATH,
+            params={"challenge_id": challenge_id},
+            headers=self._owl_headers(),
+        )
+        data = payload.get("data") or payload or {}
+        parsed = self._parse_owl_container(data, challenge_id)
+        running = self._has_owl_details(parsed)
+        return _instance_status(
+            "ctfd-owl",
+            challenge_id,
+            running,
+            parsed.get("connection_info"),
+            parsed.get("remaining_time"),
+            raw=data if running else None,
+        )
+
+    @staticmethod
+    def _k8s_status(parsed: dict[str, Any]) -> dict[str, Any]:
+        running = bool(parsed.get("instance_running"))
+        message = None
+        if running and parsed.get("is_current_instance") is False:
+            running = False
+            message = "An instance is running for another challenge."
+        return _instance_status(
+            "k8s",
+            parsed.get("challenge_id"),
+            running,
+            parsed.get("connection_info"),
+            None,
+            expires_at=parsed.get("expires_at"),
+            extend_available=parsed.get("extend_available"),
+            message=message,
+            raw=parsed.get("raw"),
+        )
 
     def _owl_headers(self) -> dict[str, str]:
         headers: dict[str, str] = {

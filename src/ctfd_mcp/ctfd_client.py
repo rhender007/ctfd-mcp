@@ -19,6 +19,7 @@ from .errors import (
     RateLimitError,
 )
 from .responses import (
+    _body_message,
     _html_to_text,
     _is_login_url,
     _raise_for_status,
@@ -928,8 +929,9 @@ class CTFdClient(ContainerMixin, DownloadMixin):
             await self._ensure_csrf_token()
 
         headers = kwargs.setdefault("headers", {})
-        if self.config.token and path.startswith("/api/v1/"):
-            # CTFd uses the JSON content type to recognize token auth even on GET.
+        if self.config.token:
+            # CTFd only accepts token auth on JSON requests, on every route
+            # (plugin routes such as /plugins/ctfd-owl/container included).
             headers.setdefault("Content-Type", "application/json")
 
         # Attach CSRF token to all requests when available (some CTFd deployments require it even for API).
@@ -1006,7 +1008,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
 
         if isinstance(payload, dict) and payload.get("success") is False:
             message = (
-                payload.get("message")
+                _body_message(payload)
                 or payload.get("data")
                 or "CTFd API reported failure"
             )

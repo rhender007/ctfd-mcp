@@ -261,17 +261,43 @@ async def download_challenge(challenge_id: int | None = None, name: str | None =
     return await client.download_challenge(challenge_id=challenge_id, name=name)
 
 
-@_ctfd_tool("Unified start: detects plugin (whale/ctfd-owl/k8s) and starts container.")
+@_ctfd_tool(
+    "Start your per-player instance for a challenge (ctfd-whale, ctfd-owl or k8s, "
+    "picked from the challenge type) and return its status: running, "
+    "connection_info, remaining_seconds / expires_at. Plugins usually allow one "
+    "instance at a time and about one request per minute."
+)
 async def start_container(challenge_id: int):
     client = await _get_client()
     return await client.start_container(challenge_id)
 
 
 @_ctfd_tool(
-    "Unified stop: whale requires container_id; ctfd-owl/k8s require challenge_id."
+    "Status of your instance for a challenge: running, connection_info, "
+    "remaining_seconds and expires_at (k8s: expires_at and extend_available). Says "
+    "so when your running instance belongs to another challenge."
+)
+async def get_container_status(challenge_id: int):
+    client = await _get_client()
+    return await client.get_container_status(challenge_id)
+
+
+@_ctfd_tool(
+    "Extend (renew) your instance's time for a challenge and return its new status. "
+    "Supported for ctfd-whale and ctfd-owl; the plugins cap the number of renewals. "
+    "Not supported for k8s instances."
+)
+async def extend_container(challenge_id: int):
+    client = await _get_client()
+    return await client.extend_container(challenge_id)
+
+
+@_ctfd_tool(
+    "Stop your instance for a challenge (by challenge_id). container_id is only "
+    "needed for the legacy /api/v1/containers plugin."
 )
 async def stop_container(
-    container_id: int | None = None, challenge_id: int | None = None
+    challenge_id: int | None = None, container_id: int | None = None
 ):
     client = await _get_client()
     return await client.stop_container(
