@@ -718,3 +718,35 @@ def test_new_challenge_tools(monkeypatch: pytest.MonkeyPatch):
     assert run(get_new_challenges()) == {"not_downloaded": []}
     assert run(fetch_new_challenges(start_instance=False)) == {"downloaded": []}
     assert seen == [False]
+
+
+# --- notes survive re-downloads -------------------------------------------------
+
+
+def test_problem_md_has_a_notes_section(make_downloader, tmp_path):
+    _download(make_downloader(FakeCTFd()), challenge_id=1, start_instance=False)
+    md = (tmp_path / "MCP Test CTF" / "Web" / "Warm Up" / "problem.md").read_text()
+
+    assert "## Notes" in md
+    assert md.index("<!-- ctfd-challenge:end -->") < md.index("## Notes")
+    assert md.rstrip().endswith("<!-- ctfd-notes:start -->\n\n<!-- ctfd-notes:end -->")
+
+
+def test_notes_are_kept_when_downloading_again(make_downloader, tmp_path):
+    fake = FakeCTFd()
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)
+    path = tmp_path / "MCP Test CTF" / "Web" / "Warm Up" / "problem.md"
+    notes = "### Tried\n\n- SQLi on /login: blocked\n- the flag is in a cookie?"
+    path.write_text(
+        path.read_text().replace(
+            "<!-- ctfd-notes:start -->\n\n", f"<!-- ctfd-notes:start -->\n{notes}\n"
+        )
+    )
+
+    fake.challenges[1] = {**WARMUP, "solves": 99}  # something else changed upstream
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)
+    md = path.read_text()
+
+    assert f"<!-- ctfd-notes:start -->\n{notes}\n<!-- ctfd-notes:end -->" in md
+    assert "| Solves | 99 |" in md  # the rest was regenerated
+    assert md.count("## Notes") == 1

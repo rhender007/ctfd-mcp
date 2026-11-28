@@ -33,6 +33,8 @@ GENERATOR = "ctfd-mcp"
 STATE_FILE = ".ctfd-mcp-download.json"
 PROMPT_START = "<!-- ctfd-challenge:start -->"
 PROMPT_END = "<!-- ctfd-challenge:end -->"
+NOTES_START = "<!-- ctfd-notes:start -->"
+NOTES_END = "<!-- ctfd-notes:end -->"
 INSTANCE_TYPES = ("dynamic_docker", "dynamic_check_docker", "k8s", "kube")
 
 _WINDOWS_RESERVED = {
@@ -173,12 +175,14 @@ def render_problem_md(
     files: list[dict[str, Any]],
     downloaded_at: str,
     instance: dict[str, Any] | None = None,
+    notes: str = "",
 ) -> str:
     """
     problem.md for one challenge, in the rangesio layout (one Q1 section).
 
     `instance` is the instance status captured during the download (None when
-    no start was attempted).
+    no start was attempted). `notes` is carried over from the previous
+    problem.md's Notes section, which is never regenerated.
     """
     cid = details.get("id")
     name = details.get("name") or f"Challenge {cid}"
@@ -311,7 +315,32 @@ def render_problem_md(
         + (" (this challenge limits attempts)." if max_attempts else "."),
         "",
     ]
+    lines += _notes_section(notes)
     return front + "\n" + "\n".join(lines).rstrip() + "\n"
+
+
+def _notes_section(notes: str) -> list[str]:
+    return [
+        "## Notes",
+        "",
+        "<!-- Everything between the markers below is kept when this challenge is "
+        "downloaded again. -->",
+        NOTES_START,
+        notes.strip("\n") if notes.strip() else "",
+        NOTES_END,
+    ]
+
+
+def read_notes(path: Path) -> str:
+    """The Notes section of an existing problem.md ("" if none)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    start, end = text.find(NOTES_START), text.rfind(NOTES_END)
+    if start == -1 or end == -1 or end < start:
+        return ""
+    return text[start + len(NOTES_START) : end].strip("\n")
 
 
 def _has_instance(details: dict[str, Any]) -> bool:
@@ -678,7 +707,12 @@ class DownloadMixin:
 
         problem_path = chal_dir / "problem.md"
         warnings = []
-        content = render_problem_md(event, details, results, downloaded_at, instance)
+        target = (
+            problem_path if _is_ours(problem_path) else chal_dir / "problem.ctfd.md"
+        )
+        content = render_problem_md(
+            event, details, results, downloaded_at, instance, notes=read_notes(target)
+        )
         if _is_ours(problem_path):
             problem_path.write_text(content, encoding="utf-8")
         else:
