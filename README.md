@@ -138,9 +138,9 @@ CTFd sends expired sessions and rejected logins to `/login` with a redirect. `ch
 ## Error handling
 
 - Missing env/config -> clear MCP error.
-- 401/403 -> auth failed, check token or session cookie. When CTFd says the token has expired, the error says so and points to Settings > Access Tokens. When CTFd explains the refusal (for example, a locked challenge), its message is appended as `CTFd said: ...`.
+- 401/403 -> auth failed, check token or session cookie. When CTFd says the token has expired, the error says so and points to Settings > Access Tokens. When CTFd gives a reason for a 403 (the CTF has ended, a challenge is locked), the error reads `Forbidden: CTFd refused the request: <reason>` instead, since the credentials themselves are fine. Flask's generic 401/403/404 texts are left out of messages.
 - Redirect to `/login` -> the session expired or the credentials were rejected. With `CTFD_USERNAME`/`CTFD_PASSWORD` the client logs in again and retries once; otherwise it reports an auth error naming the login redirect instead of returning the login page's HTML.
-- Wrong username or password -> reported at login ("CTFd rejected the username or password") rather than as a later, unrelated error.
+- Wrong username or password -> reported at login ("CTFd rejected the username or password") rather than as a later, unrelated error. A 403 on the login form means CTFd rejected its CSRF nonce, and is reported as a login failure too.
 - Parallel tool calls share one login: with `CTFD_USERNAME`/`CTFD_PASSWORD`, concurrent first calls log in once, and concurrent calls that hit an expired session re-login once.
 - Unsure whether credentials are the problem? Run `check_auth()` (see [Checking your credentials](#checking-your-credentials)).
 - 404 -> not found (or dynamic container API missing).

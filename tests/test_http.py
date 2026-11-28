@@ -8,6 +8,7 @@ from ctfd_mcp.ctfd_client import (
     AuthError,
     CTFdClient,
     CTFdClientError,
+    ForbiddenError,
     NetworkError,
     NotFoundError,
     RateLimitError,
@@ -116,16 +117,68 @@ def test_server_error_body_is_trimmed(make_client):
     assert "<p>" not in message
 
 
-def test_auth_error_includes_ctfd_message(make_client):
+def _status_transport(status_code: int, body: dict):
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(403, json={"message": "Challenge is locked"})
+        return httpx.Response(status_code, json=body)
 
-    client = make_client(httpx.MockTransport(handler))
+    return httpx.MockTransport(handler)
+
+
+def test_403_with_a_reason_is_forbidden_not_bad_credentials(make_client):
+    # Real CTFd 3.8 after the end time: GET /api/v1/challenges -> 403 + message.
+    client = make_client(_status_transport(403, {"message": "MCP Test CTF has ended"}))
     try:
-        with pytest.raises(AuthError, match="CTFd said: Challenge is locked"):
+        with pytest.raises(ForbiddenError) as exc:
+            run(client.list_challenges())
+    finally:
+        run(client.aclose())
+
+    assert str(exc.value) == "CTFd refused the request: MCP Test CTF has ended"
+    assert "CTFD_TOKEN" not in str(exc.value)
+    assert isinstance(exc.value, AuthError)  # existing AuthError handling still applies
+
+
+def test_generic_403_stays_an_auth_error_without_boilerplate(make_client):
+    body = {
+        "message": "You don't have the permission to access the requested resource. "
+        "It is either read-protected or not readable by the server."
+    }
+    client = make_client(_status_transport(403, body))
+    try:
+        with pytest.raises(AuthError) as exc:
             run(client.get_challenge(1))
     finally:
         run(client.aclose())
+
+    assert not isinstance(exc.value, ForbiddenError)
+    assert str(exc.value) == "Unauthorized. Check CTFD_TOKEN permissions or value."
+
+
+def test_401_keeps_ctfds_reason(make_client):
+    client = make_client(
+        _status_transport(401, {"message": "Your access token is invalid"})
+    )
+    try:
+        with pytest.raises(AuthError, match="CTFd said: Your access token is invalid"):
+            run(client.get_challenge(1))
+    finally:
+        run(client.aclose())
+
+
+def test_404_drops_routing_boilerplate(make_client):
+    body = {
+        "message": "The requested URL was not found on the server. If you entered "
+        "the URL manually please check your spelling and try again. You have "
+        "requested this URI [/api/v1/hints/999] but did you mean /api/v1/hints ?"
+    }
+    client = make_client(_status_transport(404, body))
+    try:
+        with pytest.raises(NotFoundError) as exc:
+            run(client.get_challenge(1))
+    finally:
+        run(client.aclose())
+
+    assert str(exc.value) == "Resource not found."
 
 
 def _sequence_transport(responses: list, calls: list):

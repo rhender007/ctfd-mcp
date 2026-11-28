@@ -7,6 +7,7 @@ from ctfd_mcp.config import ConfigError
 from ctfd_mcp.ctfd_client import (
     AuthError,
     CTFdClientError,
+    ForbiddenError,
     NotFoundError,
     RateLimitError,
 )
@@ -84,6 +85,7 @@ def test_server_check_auth_tool(monkeypatch: pytest.MonkeyPatch):
 def test_format_error_mapping():
     assert str(_format_error(ConfigError("bad"))) == "Configuration error: bad"
     assert str(_format_error(AuthError("no"))) == "Auth failed: no"
+    assert str(_format_error(ForbiddenError("ended"))) == "Forbidden: ended"
     assert str(_format_error(NotFoundError("no"))) == "Not found: no"
     err = _format_error(RateLimitError("no", retry_after="30"))
     assert str(err) == "Rate limited. Retry-After=30."

@@ -11,6 +11,15 @@ class AuthError(CTFdClientError):
     """Authentication or authorization error."""
 
 
+class ForbiddenError(AuthError):
+    """
+    CTFd refused a request for a stated reason (CTF ended, challenge locked, ...).
+
+    Subclasses AuthError so existing handling keeps working; the credentials
+    themselves are usually fine.
+    """
+
+
 class NotFoundError(CTFdClientError):
     """Requested resource not found."""
 

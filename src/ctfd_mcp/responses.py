@@ -8,7 +8,21 @@ from typing import Any
 
 import httpx
 
-from .errors import AuthError, CTFdClientError, NotFoundError, RateLimitError
+from .errors import (
+    AuthError,
+    CTFdClientError,
+    ForbiddenError,
+    NotFoundError,
+    RateLimitError,
+)
+
+# Default werkzeug/flask-restx descriptions for 401/403/404: they carry no
+# information from CTFd itself, so they are left out of error messages.
+_BOILERPLATE_PREFIXES = (
+    "The server could not verify that you are authorized",
+    "You don't have the permission to access the requested resource",
+    "The requested URL was not found on the server",
+)
 
 
 class _HTMLToTextParser(HTMLParser):
@@ -93,7 +107,9 @@ def _json_message(response: httpx.Response) -> str | None:
     if body is None:
         return None
     message = _body_message(body)
-    return _truncate(message, 300) if message else None
+    if not message or message.startswith(_BOILERPLATE_PREFIXES):
+        return None
+    return _truncate(message, 300)
 
 
 def _said(message: str | None) -> str:
@@ -122,9 +138,13 @@ def _raise_for_status(response: httpx.Response) -> None:
                 "token in CTFd under Settings > Access Tokens (or refresh "
                 "CTFD_SESSION)."
             )
+        message = _json_message(response)
+        if response.status_code == 403 and message:
+            # A stated reason ("MCP CTF has ended", "Challenge is locked") means
+            # CTFd understood who we are and refused anyway.
+            raise ForbiddenError(f"CTFd refused the request: {message}")
         raise AuthError(
-            "Unauthorized. Check CTFD_TOKEN permissions or value."
-            + _said(_json_message(response))
+            "Unauthorized. Check CTFD_TOKEN permissions or value." + _said(message)
         )
     if response.status_code == 404:
         raise NotFoundError("Resource not found." + _said(_json_message(response)))

@@ -540,3 +540,25 @@ def test_parallel_expired_session_relogs_in_once(make_client):
 
     assert results == [[], [], []]
     assert state["logins"] == 2  # the initial login plus one re-login
+
+
+def test_password_login_rejected_nonce_is_a_failure(make_client):
+    # Real CTFd 3.8: a bad or missing login nonce -> 403 and NOT logged in.
+    calls: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path == "/login" and request.method == "GET":
+            return httpx.Response(200, text='<input name="nonce" value="n1">')
+        if request.url.path == "/login":
+            return httpx.Response(403, text="<html>Forbidden</html>")
+        return httpx.Response(200, json={"success": True, "data": []})
+
+    client = make_client(httpx.MockTransport(handler), config=PASSWORD_CONFIG)
+    try:
+        with pytest.raises(AuthError, match="HTTP 403"):
+            run(client.list_challenges())
+    finally:
+        run(client.aclose())
+
+    assert ("GET", "/api/v1/challenges") not in calls

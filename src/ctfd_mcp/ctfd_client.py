@@ -11,6 +11,7 @@ from .containers import ContainerMixin
 from .errors import (
     AuthError,
     CTFdClientError,
+    ForbiddenError,
     NetworkError,
     NotFoundError,
     RateLimitError,
@@ -27,6 +28,7 @@ __all__ = [
     "AuthError",
     "CTFdClient",
     "CTFdClientError",
+    "ForbiddenError",
     "NetworkError",
     "NotFoundError",
     "RateLimitError",
@@ -149,11 +151,18 @@ class CTFdClient(ContainerMixin):
                 headers=headers,
                 follow_redirects=True,
             )
-            if resp.status_code not in (200, 302, 303, 403):
+            if resp.status_code == 403:
+                # Verified against CTFd 3.8: a 403 here means the login form's CSRF
+                # nonce was rejected, and the session is not logged in.
+                raise AuthError(
+                    "Login failed: CTFd refused the login form (HTTP 403), usually "
+                    "because its CSRF nonce was rejected. Check CTFD_URL, then retry."
+                )
+            if resp.status_code not in (200, 302, 303):
                 raise AuthError(
                     f"Login failed with provided credentials (code {resp.status_code})."
                 )
-            if resp.status_code == 200 and _is_login_url(resp.url):
+            if _is_login_url(resp.url):
                 # A successful login redirects away from /login. CTFd answers a bad
                 # password by re-rendering the login form with HTTP 200.
                 raise AuthError(

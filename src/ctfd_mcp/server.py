@@ -13,6 +13,7 @@ from .ctfd_client import (
     AuthError,
     CTFdClient,
     CTFdClientError,
+    ForbiddenError,
     NotFoundError,
     RateLimitError,
 )
@@ -23,6 +24,8 @@ _client: CTFdClient | None = None
 def _format_error(exc: Exception) -> RuntimeError:
     if isinstance(exc, ConfigError):
         message = f"Configuration error: {exc}"
+    elif isinstance(exc, ForbiddenError):
+        message = f"Forbidden: {exc}"
     elif isinstance(exc, AuthError):
         message = f"Auth failed: {exc}"
     elif isinstance(exc, NotFoundError):
