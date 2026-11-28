@@ -82,6 +82,7 @@ CTFD_TOKEN = "your_user_token"
 - `get_hint(hint_id)` — one hint: `title`, `cost`, `challenge_id`, `unlocked`, and `content` when unlocked. A hint that requires other hints first returns `unlocked: false` with CTFd's `message`.
 - `get_challenge_solves(challenge_id, limit?)` — who solved a challenge and when: `solve_count`, `first_blood` and `recent_solves` (newest first, up to `limit`, default 10; `0` or `null` for all), each with `account_id`, `name` and `date`. Useful to spot challenges others find solvable, or ones that were just fixed. Unavailable when the organizers hide scores or accounts; it honors the scoreboard freeze.
 - `post_challenge_attempt(challenge_id, flag)` — attempt a flag; returns CTFd's `status` and `message` (see [Flag submission results](#flag-submission-results)).
+- `get_user_private_submissions(challenge_id, limit?)` — your past submissions for a challenge, newest first: the flag you typed (`provided`), its result (`type`) and `date`; in team mode the team's, with the submitting `user`. Check it before guessing on a challenge with limited attempts, so a wrong flag is not sent twice. Organizers must enable CTFd's `view_self_submissions` setting (off by default); otherwise it returns `enabled: false`. CTFd caches the list for up to 60 seconds.
 - `start_container(challenge_id)` — unified start; auto-detects dynamic_docker, ctfd-owl or k8s `/api/v1/k8s`.
 - `stop_container(container_id?, challenge_id?)` — unified stop; whale can be stopped with just `container_id`, owl/k8s need `challenge_id`.
 - `get_scoreboard_list(limit?, neighbors?)` — standings (`pos`, `name`, `score`, `account_id`, `account_type`, plus `bracket` and team `members` when present). Returns the top `limit` entries (default 10; `0` or `null` for all), `total` (the full number of ranked accounts) and your own position (see [Your position on the scoreboard](#your-position-on-the-scoreboard)).
@@ -105,6 +106,7 @@ Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd 
 | `get_hint` | `GET /api/v1/hints/{hint_id}` |
 | `get_challenge_solves` | `GET /api/v1/challenges/{challenge_id}/solves` |
 | `post_challenge_attempt` | `POST /api/v1/challenges/attempt` |
+| `get_user_private_submissions` | `GET /api/v1/users/me/submissions?challenge_id=...` (on a 403, `GET /api/v1/users/me` tells a disabled setting from bad credentials) |
 | `get_scoreboard_list` | `GET /api/v1/scoreboard`, plus `GET /api/v1/users/me` to find your row |
 | `get_scoreboard_detail` | `GET /api/v1/scoreboard/top/{count}`, plus `GET /api/v1/challenges` for challenge names and `GET /api/v1/users/me` to mark your row |
 | `get_notification_list` | `GET /api/v1/notifications` (the spec misspells the operation ID as `get_notificantion_list`) |

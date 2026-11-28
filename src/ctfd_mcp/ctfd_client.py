@@ -416,6 +416,66 @@ class CTFdClient(ContainerMixin):
             "recent_solves": shown,
         }
 
+    async def get_user_private_submissions(
+        self, challenge_id: int, limit: int | None = 20
+    ) -> dict[str, Any]:
+        """
+        Your submissions for a challenge, newest first, including the flags you
+        typed (GET /api/v1/users/me/submissions?challenge_id=...). In team mode
+        this is the whole team's, with who submitted each.
+
+        Organizers must enable CTFd's `view_self_submissions` setting; when it is
+        off this returns `enabled: false` instead of raising. CTFd caches the list
+        for up to 60 seconds.
+        """
+        try:
+            payload = await self._request(
+                "GET",
+                "/api/v1/users/me/submissions",
+                params={"challenge_id": challenge_id},
+            )
+        except ForbiddenError:
+            raise
+        except AuthError:
+            # CTFd answers both "setting is off" and "not logged in" with a bare
+            # 403. If /users/me works, the credentials are fine and the setting is off.
+            if not await self._credentials_work():
+                raise
+            return {
+                "challenge_id": challenge_id,
+                "enabled": False,
+                "message": "The organizers have not enabled viewing your own "
+                "submissions (CTFd setting view_self_submissions).",
+            }
+
+        submissions = []
+        for item in payload.get("data") or []:
+            if not isinstance(item, dict):
+                continue
+            entry = {
+                "provided": item.get("provided"),
+                "type": item.get("type"),
+                "date": item.get("date"),
+            }
+            user = item.get("user")
+            if isinstance(user, dict) and user.get("name"):
+                entry["user"] = user["name"]
+            submissions.append(entry)
+        shown = submissions[:limit] if limit is not None and limit > 0 else submissions
+        return {
+            "challenge_id": challenge_id,
+            "enabled": True,
+            "count": len(submissions),
+            "submissions": shown,
+        }
+
+    async def _credentials_work(self) -> bool:
+        try:
+            await self._get_me()
+        except CTFdClientError:
+            return False
+        return True
+
     async def get_hint(self, hint_id: int) -> dict[str, Any]:
         """
         Get one hint (GET /api/v1/hints/{hint_id}); `content` only if unlocked.

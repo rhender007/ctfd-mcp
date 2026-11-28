@@ -5,7 +5,7 @@ import pytest
 from support import run
 
 from ctfd_mcp.ctfd_client import AuthError, ForbiddenError
-from ctfd_mcp.server import get_challenge_solves
+from ctfd_mcp.server import get_challenge_solves, get_user_private_submissions
 
 
 def _transport(routes: dict, calls: list | None = None):
@@ -129,3 +129,121 @@ def test_challenge_solves_tool(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
     assert run(get_challenge_solves(5, limit=3)) == {"challenge_id": 5, "limit": 3}
+
+
+# --- get_user_private_submissions ----------------------------------------
+
+ME = (200, {"success": True, "data": {"id": 10, "name": "alice", "team_id": None}})
+GENERIC_403 = (
+    403,
+    {"message": "You don't have the permission to access the requested resource."},
+)
+
+
+def _submission(provided, kind, date, user="alice"):
+    # CTFd 3.8 "self" view, newest first.
+    return {
+        "id": 1,
+        "challenge_id": 5,
+        "challenge": {"id": 5, "name": "Limited"},
+        "user": {"id": 10, "name": user},
+        "team": None,
+        "date": date,
+        "type": kind,
+        "provided": provided,
+    }
+
+
+def test_own_submissions_with_provided_flags(make_client):
+    calls: list = []
+    data = [
+        _submission("flag{third}", "incorrect", "2026-11-01T10:02:00+00:00"),
+        _submission(
+            "flag{second}", "incorrect", "2026-11-01T10:01:00+00:00", user="bob"
+        ),
+        _submission("flag{first}", "incorrect", "2026-11-01T10:00:00+00:00"),
+    ]
+    routes = {
+        "/api/v1/users/me/submissions": (
+            200,
+            {"success": True, "data": data, "meta": {"count": 3}},
+        )
+    }
+    client = make_client(_transport(routes, calls))
+    try:
+        result = run(client.get_user_private_submissions(5, limit=2))
+    finally:
+        run(client.aclose())
+
+    assert calls == [("GET", "/api/v1/users/me/submissions", {"challenge_id": "5"})]
+    assert result == {
+        "challenge_id": 5,
+        "enabled": True,
+        "count": 3,
+        "submissions": [
+            {
+                "provided": "flag{third}",
+                "type": "incorrect",
+                "date": "2026-11-01T10:02:00+00:00",
+                "user": "alice",
+            },
+            {
+                "provided": "flag{second}",
+                "type": "incorrect",
+                "date": "2026-11-01T10:01:00+00:00",
+                "user": "bob",
+            },
+        ],
+    }
+
+
+def test_own_submissions_disabled_by_organizers(make_client):
+    calls: list = []
+    routes = {"/api/v1/users/me/submissions": GENERIC_403, "/api/v1/users/me": ME}
+    client = make_client(_transport(routes, calls))
+    try:
+        result = run(client.get_user_private_submissions(5))
+    finally:
+        run(client.aclose())
+
+    assert result["enabled"] is False
+    assert "view_self_submissions" in result["message"]
+    assert [c[1] for c in calls] == ["/api/v1/users/me/submissions", "/api/v1/users/me"]
+
+
+def test_own_submissions_not_logged_in_raises(make_client):
+    routes = {
+        "/api/v1/users/me/submissions": GENERIC_403,
+        "/api/v1/users/me": (401, {"success": False}),
+    }
+    client = make_client(_transport(routes))
+    try:
+        with pytest.raises(AuthError):
+            run(client.get_user_private_submissions(5))
+    finally:
+        run(client.aclose())
+
+
+def test_own_submissions_after_ctf_end_is_forbidden(make_client):
+    routes = {"/api/v1/users/me/submissions": (403, {"message": "Test CTF has ended"})}
+    client = make_client(_transport(routes))
+    try:
+        with pytest.raises(ForbiddenError, match="has ended"):
+            run(client.get_user_private_submissions(5))
+    finally:
+        run(client.aclose())
+
+
+def test_own_submissions_tool(monkeypatch: pytest.MonkeyPatch):
+    class StubClient:
+        async def get_user_private_submissions(self, challenge_id, limit=20):
+            return {"challenge_id": challenge_id, "limit": limit}
+
+    async def stub():
+        return StubClient()
+
+    monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
+    assert run(get_user_private_submissions(5, limit=1)) == {
+        "challenge_id": 5,
+        "limit": 1,
+    }

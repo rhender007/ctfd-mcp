@@ -133,6 +133,18 @@ async def get_challenge_solves(challenge_id: int, limit: int | None = 10):
 
 
 @_ctfd_tool(
+    "Your past submissions for a challenge, newest first, with the flag you typed "
+    "(`provided`), its result (`type`) and date; in team mode the team's, with who "
+    "submitted. Check it before guessing on a challenge with limited attempts so a "
+    "wrong flag is not sent twice. Returns enabled=false when the organizers have "
+    "not enabled viewing your own submissions. CTFd caches it for up to 60 seconds."
+)
+async def get_user_private_submissions(challenge_id: int, limit: int | None = 20):
+    client = await _get_client()
+    return await client.get_user_private_submissions(challenge_id, limit=limit)
+
+
+@_ctfd_tool(
     "Get the hints you have already unlocked for a challenge, with their content, "
     "plus the locked ones (id, title, cost). Never unlocks anything: unlocking can "
     "cost points, so the user does it in the CTFd UI."
