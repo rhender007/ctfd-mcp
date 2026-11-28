@@ -6,7 +6,7 @@
 [![Python](https://img.shields.io/badge/Python-3.13%2B-blue)](https://www.python.org/downloads/)
 [![Issues](https://img.shields.io/github/issues/umbra2728/ctfd-mcp)](https://github.com/umbra2728/ctfd-mcp/issues)
 
-MCP server that lets a regular CTFd user list challenges, read details, start/stop dynamic docker instances, submit flags, check the scoreboard and their own progress, and verify that their credentials still work.
+MCP server that lets a regular CTFd user list challenges and read their details and unlocked hints, download them into a local workspace (`problem.md` plus attachments), start, extend and stop per-player instances, submit flags, follow the scoreboard, their own progress and organizer announcements, and check that their credentials still work. Credentials are saved once with `ctfd-mcp login`.
 
 ## Install
 
@@ -20,7 +20,7 @@ cd ctfd-mcp
 bash scripts/install.sh
 ```
 
-`scripts/install.sh` removes an old `uv tool` install, does a clean editable pipx install, checks that the server loads, and adds a `ctfd` server to each agent it finds (Claude Code, Codex, Gemini CLI, Cursor) without you listing them. It backs up every config file it changes (`<file>.bak-<timestamp>`), keeps the other servers in them, and never writes your credentials into them. Re-run it any time. It uses `python3.13`, or the first newer Python it finds; set `PYTHON=` to choose one. After installing it runs `pipx runpip ctfd-mcp check` to catch broken dependencies. The sections below show what it does by hand.
+`scripts/install.sh` removes an old `uv tool` install, does a clean editable pipx install, checks that the server loads, makes sure you are logged in (see [Log in](#log-in)), and adds a `ctfd` server to each agent it finds (Claude Code, Codex, Gemini CLI, Cursor) without you listing them. If you have no saved credentials it imports the old `CTFD_*` variables when they are set (`ctfd-mcp login --from-env`), or asks for a token; if you have some but CTFd cannot be reached right now, it says so instead of asking again. It backs up every config file it changes (`<file>.bak-<timestamp>`), keeps the other servers in them, and never writes your credentials into them. Re-run it any time. It uses `python3.13`, or the first newer Python it finds; set `PYTHON=` to choose one. After installing it runs `pipx runpip ctfd-mcp check` to catch broken dependencies. The sections below show what it does by hand.
 
 To install without touching any agent:
 
@@ -50,13 +50,15 @@ ctfd-mcp status    # checks them: the logged-in user, and when the token expires
 | `ctfd-mcp login --username NAME` | Log in with your password once and save the resulting session; the password is never stored |
 | `ctfd-mcp login --from-env` | Import `CTFD_URL` with `CTFD_TOKEN`, `CTFD_SESSION` or `CTFD_USERNAME` + `CTFD_PASSWORD`, plus the old `CTFD_*` settings, from your environment (one-time migration) |
 | `ctfd-mcp login ... --stdin` | Read the token, cookie or password from stdin instead of prompting, e.g. from a password manager |
+| `ctfd-mcp login ... --no-verify` | Save without checking with CTFd first, e.g. while the event's site is not up yet (a `--username` login still needs CTFd) |
 | `ctfd-mcp status` | Check the saved credentials against CTFd |
 | `ctfd-mcp logout` | Delete them |
 
 - `~/.ctfd-mcp/credentials.json` holds the URL and the token or session cookie. The file and its folder are readable only by you (`600` / `700`), and it is written atomically.
-- One CTFd at a time: logging in to another event replaces the previous one. Running servers pick up a new login (or a settings change) on their next tool call, so there is no need to restart your agents.
+- One CTFd at a time: logging in to another event replaces the previous one. Running servers pick up a new login (or a settings change) on their next tool call, so there is no need to restart your agents; a download already in progress finishes first.
+- If CTFd cannot be reached, or the URL does not answer like a CTFd, `login` says so and saves nothing ("Could not reach CTFd at ..."); a rejected token or password reads "CTFd did not accept these credentials".
 - Environment variables (`CTFD_URL`, `CTFD_TOKEN`, ...) and `.env` files are no longer read. After `ctfd-mcp login --from-env`, remove the `export CTFD_...` lines from your shell profile.
-- A session from `--session` or `--username` eventually expires; `check_auth` then reports `auth_failed`, and `ctfd-mcp login` saves a fresh one.
+- A session from `--session` or `--username` eventually expires; `check_auth` then reports `auth_failed`, and `ctfd-mcp login` saves a fresh one. The server never logs in again by itself, since it does not keep your password.
 
 ### Settings
 
@@ -161,7 +163,7 @@ git pull
 pipx reinstall --python python3.13 ctfd-mcp  # only after dependency or version changes
 ```
 
-Then restart your agents (in Claude Code, reconnect `ctfd` in `/mcp`): a running agent keeps the code it started with.
+Then restart your agents (in Claude Code, reconnect `ctfd` in `/mcp`): a running agent keeps the code it started with. Re-run `scripts/install.sh` when an update changes how agents are set up (for example the Codex `tool_timeout_sec`); it is safe to run again.
 
 To check that you have the latest, from the checkout:
 
@@ -185,7 +187,7 @@ These ask pipx for its own paths, which differ between pipx versions (`~/.local/
 
 ## Exposed tools
 
-- `check_auth()` — verify the configured credentials against CTFd (see [Checking your credentials](#checking-your-credentials)). Returns `status`, `ctfd_url`, `auth_method` and, when valid, `user` and `team_id`; with token auth, also token expiry dates and a `token_warning` when the token expires within 3 days. Never returns the token, cookie or password.
+- `check_auth()` — verify the configured credentials against CTFd (see [Checking your credentials](#checking-your-credentials)). Returns `status`, `ctfd_url`, `auth_method` and, when valid, `user` and `team_id`; with token auth, also token expiry dates and a `token_warning` when the token expires within 3 days. Never returns the token or cookie.
 - `get_challenge_list(category?, only_unsolved?)` — list visible challenges, optional category/unsolved filter. Each entry has `solves` (how many accounts solved it: sort unsolved challenges by it to find the easiest points) and `locked` (`true` when prerequisite challenges must be solved first; CTFd then hides `solves`, and may show the name and category as `???`). Also `downloaded` and `folder`: whether, and where, you have downloaded it (see [Downloading challenges](#downloading-challenges)).
 - `get_challenge(challenge_id)` — description (HTML + `description_text`), metadata, attachment URLs, solved status, `solves`, `attempts` / `max_attempts` / `attempts_remaining` (`null` when attempts are unlimited) and `hints` (`id`, `title`, `cost`, `unlocked`, plus `content` for unlocked hints). Hints are never unlocked by this server, since unlocking can cost points: unlock them in the CTFd UI, then read them with `get_challenge_hints` or `get_hint`, or update a downloaded `problem.md` with `fetch_challenge_hints`.
 - `get_challenge_hints(challenge_id)` — the hints you have already unlocked for a challenge, with `content`, plus the `locked` ones (`id`, `title`, `cost`) so you can decide what to unlock in the CTFd UI.
@@ -210,7 +212,7 @@ These ask pipx for its own paths, which differ between pipx versions (`~/.local/
 - `my_progress()` — your `user` (id, name, score, place), your `team` in team mode, and your solves (`challenge_id`, `name`, `category`, `value`, `date`) with `solve_count` and `solves_by_category`. `solves_scope` says whether the solves are the user's or the team's.
 - `get_notification_list(since_id?, limit?)` — organizer announcements (challenge fixes, flag-format changes, free hints), newest first: `id`, `title`, `content`, `date`. Returns up to `limit` (default 20; `0` or `null` for all), `total`, and `latest_id`: pass it as `since_id` next time to get only new announcements (it stays at `since_id` when nothing is new).
 
-Attachments are returned as absolute URLs in `files`; the client/host can fetch them directly.
+`get_challenge` returns attachments as absolute URLs in `files`. CTFd signs them for your account, so treat them like download links; `download_challenge` saves the files without writing the links to disk.
 
 To see what is left to solve, combine `my_progress()` with `get_challenge_list(only_unsolved=true)`.
 
@@ -234,7 +236,7 @@ To see what is left to solve, combine `my_progress()` with `get_challenge_list(o
 
 To keep up as an event releases challenges, `get_new_challenges` lists what you have not downloaded yet, flagging what is `new` since your last download and what is `newly_unlocked`; it writes nothing. `fetch_new_challenges` downloads all of them (`download_all_challenges` also refreshes the ones you already have), starting instances for the unsolved ones (plugins usually allow one at a time, so the rest record why theirs did not start). Downloads run one at a time, even when an agent calls several in parallel.
 
-CTFd has no event ID and keeps its name in an admin-only setting, so the event name is read from the site's page title, after logging in, and the ID is derived from the CTFd URL (`ctf.example.com`). The `download_dir`, `event_name`, `event_id` and `max_download_mb` settings change where downloads go and how the event is named (see [Settings](#settings)); `download_dir` defaults to `$HOME/GitHub`, so challenges land in `$HOME/GitHub/<Event>/...`.
+CTFd has no event ID and keeps its name in an admin-only setting, so the event name is read from the site's page title, and the ID is derived from the CTFd URL (`ctf.example.com`). The `download_dir`, `event_name`, `event_id` and `max_download_mb` settings change where downloads go and how the event is named (see [Settings](#settings)); `download_dir` defaults to `$HOME/GitHub`, so challenges land in `$HOME/GitHub/<Event>/...`.
 
 ## Challenge instances
 
@@ -260,7 +262,7 @@ For `dynamic_docker`, the whale routes are tried in the order above (the one tha
 
 Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd API docs](https://docs.ctfd.io/docs/api/redoc/). The others combine several endpoints or call plugin endpoints, so they keep descriptive names.
 
-Every `get_*` tool, plus `check_auth` and `my_progress`, is read-only: it never downloads or writes files, submits flags, unlocks hints, or starts, extends or stops instances, and its description says so. Only `post_challenge_attempt`, `download_challenge`, `fetch_new_challenges` and the `start_`/`extend_`/`stop_container` tools change anything; their descriptions say what they change and what they never do.
+Every `get_*` tool, plus `check_auth` and `my_progress`, is read-only: it never downloads or writes files, submits flags, unlocks hints, or starts, extends or stops instances, and its description says so. Only `post_challenge_attempt`, `download_challenge`, `download_all_challenges`, `fetch_new_challenges`, `fetch_challenge_hints`, `start_container`, `extend_container`, `extend_all_active_instances` and `stop_container` change anything; their descriptions say what they change and what they never do.
 
 | Tool | CTFd API |
 |---|---|
@@ -278,7 +280,7 @@ Every `get_*` tool, plus `check_auth` and `my_progress`, is read-only: it never 
 | `get_notification_list` | `GET /api/v1/notifications` (the spec misspells the operation ID as `get_notificantion_list`) |
 | `check_auth` | `GET /api/v1/users/me`, reported as a status; with token auth also `GET /api/v1/tokens` |
 | `my_progress` | `GET /api/v1/users/me` and `/users/me/solves`, or `/teams/me` and `/teams/me/solves` in team mode |
-| `get_new_challenges` / `fetch_new_challenges` / `download_all_challenges` | `GET /api/v1/challenges` compared with the event's `.ctfd-mcp-download.json`; fetch then downloads each like `download_challenge` |
+| `get_new_challenges` / `fetch_new_challenges` / `download_all_challenges` | `GET /api/v1/challenges` compared with the event's `.ctfd-mcp-download.json`; `fetch_new_challenges` and `download_all_challenges` then download each like `download_challenge` |
 | `download_challenge` | `GET /api/v1/challenges` (to find a name), `GET /api/v1/challenges/{challenge_id}`, the signed attachment URLs, and the site's page title for the event name |
 | `start_container` / `get_container_status` / `get_active_instances` / `extend_container` / `extend_all_active_instances` / `stop_container` | Plugin endpoints, by challenge type: ctfd-whale `/api/v1/plugins/ctfd-whale/container` or `/plugins/ctfd-whale/container`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/{create,get,delete}` (see [Challenge instances](#challenge-instances)) |
 
@@ -295,7 +297,7 @@ Renamed in 0.2.0: `list_challenges` -> `get_challenge_list`, `challenge_details`
 | `ratelimited` | Not accepted: no tries remaining (`"You have 0 tries remaining"`), submitting too fast (`retry_after` gives the seconds when CTFd sends it), or another submission still being processed. Stop guessing. |
 | `paused` | The organizers paused the CTF. |
 | `forbidden` | CTFd refused with its own message, e.g. the CTF has ended or has not started, or you need to join a team first. |
-| `authentication_required` | Not logged in: run `check_auth()`. |
+| `authentication_required` | CTFd does not see you as logged in: run `check_auth()`, and `ctfd-mcp login` if the token or session has expired. |
 
 Check `attempts_remaining` in `get_challenge` before guessing on challenges with limited attempts. Submissions are never retried automatically, so a flaky connection cannot use up attempts.
 
@@ -314,7 +316,7 @@ Call `check_auth()` before an event starts, or whenever other tools fail with au
 | `status` | Meaning | What to do |
 |---|---|---|
 | `ok` | Credentials work. `user` and `team_id` say who you are logged in as. | Nothing. |
-| `auth_failed` | CTFd rejected the credentials: invalid or expired token, expired session cookie, or wrong username/password. `message` says which when CTFd reports it (for example, an expired token). | Generate a new token in CTFd under Settings > Access Tokens and save it with `ctfd-mcp login` (or log in again with `--session` / `--username`). |
+| `auth_failed` | CTFd rejected the credentials: an invalid or expired token, or an expired session cookie. `message` says which when CTFd reports it (for example, an expired token). | Generate a new token in CTFd under Settings > Access Tokens and save it with `ctfd-mcp login` (or log in again with `--session` / `--username`). |
 | `unreachable` | No connection to the CTFd URL (DNS, refused connection, TLS error, timeout). | Check the URL, VPN and network. |
 | `error` | Something answered, but not like CTFd (an HTML page, a 404, or no user record). | Check that the saved CTFd URL points at the CTFd instance itself (`ctfd-mcp login`). |
 | `config_error` | Not logged in, or `~/.ctfd-mcp/` holds something invalid. | Run `ctfd-mcp login` (see [Log in](#log-in)). |
@@ -336,12 +338,14 @@ CTFd sends expired sessions and rejected logins to `/login` with a redirect. `ch
 
 ## Error handling
 
-- Missing env/config -> clear MCP error.
+- Not logged in, or invalid settings in `~/.ctfd-mcp/` -> `Configuration error: ...`, naming `ctfd-mcp login` or the file to fix.
 - 401/403 -> auth failed, check token or session cookie. When CTFd says the token has expired, the error says so and points to Settings > Access Tokens. When CTFd gives a reason for a 403 (the CTF has ended, a challenge is locked), the error reads `Forbidden: CTFd refused the request: <reason>` instead, since the credentials themselves are fine. Flask's generic 401/403/404 texts are left out of messages.
 - Redirect to `/login` -> the session expired or the credentials were rejected. It is reported as an auth error naming the login redirect, instead of returning the login page's HTML; run `ctfd-mcp login` again.
 - Wrong username or password -> `ctfd-mcp login --username` reports "CTFd rejected the username or password" and saves nothing. A 403 on the login form means CTFd rejected its CSRF nonce, and is reported as a login failure too.
 - Unsure whether credentials are the problem? Run `check_auth()` (see [Checking your credentials](#checking-your-credentials)).
 - 404 -> not found (or dynamic container API missing).
+- An instance tool on a challenge that has no instance -> a plain message naming the challenge and its type (checked locally, so not an API error); `get_container_status` answers `has_instance: false`.
+- No connection -> `Network error talking to CTFd (<error type>)`, after the retries below for read-only requests.
 - 429 -> rate limited (Retry-After and CTFd's message if present). For `post_challenge_attempt`, 403/429 refusals are results, not errors (see [Flag submission results](#flag-submission-results)).
 - Other HTTP/API errors -> surfaced as MCP errors with CTFd's message, or the page text trimmed to 500 characters (so a proxy error page does not flood the conversation).
 
@@ -369,8 +373,7 @@ If something breaks or you have questions, reach out:
 
 ## Testing
 
-- Run `uv run pytest`.
-- Timeouts are configurable with `ctfd-mcp config timeout|connect_timeout|read_timeout` (seconds). Defaults are 20s total / 10s connect / 15s read.
+Run `uv run pytest`. The tests are offline: CTFd is mocked, and tests that touch `~/.ctfd-mcp/` use a temporary home folder, so your saved login is never read or changed. `tests/test_docs.py` checks this README against the code: the tool list and parameters, which tools change things, the settings, the `login` options and the section links. See `CONTRIBUTING.md` for what each test file covers.
 
 ## Development
 

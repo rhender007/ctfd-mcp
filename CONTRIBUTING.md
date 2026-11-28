@@ -41,13 +41,14 @@ Tests are grouped by area:
 | `tests/test_hints.py` | `get_challenge_hints`, `get_hint` |
 | `tests/test_notifications.py` | `get_notification_list` |
 | `tests/test_scoreboard.py` | `get_scoreboard_list` (your position), `get_scoreboard_detail`, `my_progress` |
-| `tests/test_downloads.py` | `download_challenge` workspace, re-downloads, safe paths, instance start during download, one-at-a-time downloads, `get_new_challenges` / `fetch_new_challenges`, download status in the challenge list |
+| `tests/test_downloads.py` | `download_challenge` workspace, re-downloads, safe paths, the Notes section, instance start during download, one-at-a-time downloads, `get_new_challenges` / `fetch_new_challenges` / `download_all_challenges`, `fetch_challenge_hints`, download status in the challenge list |
 | `tests/test_containers.py` | ctfd-whale (legacy API), ctfd-owl and k8s start/stop flows |
-| `tests/test_instances.py` | instance status, start, extend and stop for each plugin, `get_active_instances` |
+| `tests/test_instances.py` | instance status, start (reusing a running instance), extend and stop for each plugin, challenges without an instance, `get_active_instances`, `extend_all_active_instances` |
 | `tests/test_http.py` | error mapping, trimmed error bodies, GET retries |
 | `tests/test_server.py` | MCP tool wrappers, error formatting, the challenge resource, read-only / side-effect wording in tool descriptions |
 | `tests/test_config.py` | credentials and settings in `~/.ctfd-mcp/` (permissions, validation, env vars ignored) |
-| `tests/test_cli.py` | `ctfd-mcp login` / `logout` / `status` / `config`, and the server picking up a new login |
+| `tests/test_cli.py` | `ctfd-mcp login` / `logout` / `status` / `config` and their messages, and the server picking up a new login without cutting off a running download |
+| `tests/test_docs.py` | README and CONTRIBUTING against the code: tools and parameters, read-only wording, settings, `login` options, section links, file tables |
 
 ## Code layout
 
@@ -61,6 +62,7 @@ Tests are grouped by area:
 | `ctfd_mcp/errors.py` | exceptions |
 | `ctfd_mcp/config.py` | credentials and settings in `~/.ctfd-mcp/` |
 | `ctfd_mcp/cli.py` | the `ctfd-mcp` command: runs the server, `login`, `logout`, `status`, `config` |
+| `ctfd_mcp/main.py`, `ctfd_mcp/__main__.py` | entry points (`ctfd-mcp`, `python -m ctfd_mcp`), both calling `cli.main` |
 
 ## Pre-commit
 
