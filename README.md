@@ -8,70 +8,142 @@
 
 MCP server that lets a regular CTFd user list challenges, read details, start/stop dynamic docker instances, submit flags, check the scoreboard and their own progress, and verify that their credentials still work.
 
-## Requirements
-
-- Python 3.13 (managed by `uv`).
-- Environment variables (choose one auth method):
-- `CTFD_URL` (e.g. <https://ctfd.example.com>)
-- `CTFD_TOKEN` (user token, not admin) **or** `CTFD_SESSION` (session cookie if tokens are disabled).
-  - `CTFD_CSRF_TOKEN` (optional, only if the server/plugin requires CSRF for ctfd-owl).
-
-You can store them in a `.env` file in the repo root:
-
-```bash
-CTFD_URL=https://ctfd.example.com/
-CTFD_USERNAME=your_username
-CTFD_PASSWORD=your_password
-# or, if you prefer to use a token:
-# CTFD_TOKEN=your_ctfd_api_token_here
-# or, if tokens are disabled:
-# CTFD_SESSION=your_session_token_here
-# and, if the owl plugin enforces CSRF:
-# CTFD_CSRF_TOKEN=your_csrf_token_here
-```
-
 ## Install
 
-- From PyPI (recommended): `uvx ctfd-mcp --help`
-- From source checkout (no install): `uvx --from . ctfd-mcp --help`
-
-## Run MCP server (stdio)
+You need Python 3.13 and [uv](https://docs.astral.sh/uv/). The `ctfd-mcp` package on PyPI is the upstream 0.1.x release, without the tools added in 0.2.0, so install from this checkout:
 
 ```bash
-# installed from PyPI
-uvx ctfd-mcp
-# from local checkout
-uvx --from . ctfd-mcp
+git clone https://github.com/rhender007/ctfd-mcp.git
+cd ctfd-mcp
+uv tool install --python 3.13 --editable .
 ```
 
-## Cursor and Claude MCP config example
+This puts `ctfd-mcp` in `~/.local/bin` (`uv tool list` shows it). Your agents start it as a stdio MCP server; you don't run it yourself.
+
+The install is editable: it runs the code in this checkout, so `git pull` and a restart of the agent pick up changes. After a pull that changes dependencies or the version, reinstall with `uv tool install --python 3.13 --editable . --force`.
+
+## Configure credentials
+
+`ctfd-mcp` reads environment variables, or a `.env` file. `CTFD_URL` plus one way to log in is required:
+
+| Variable | Purpose |
+|---|---|
+| `CTFD_URL` | The CTFd instance, e.g. `https://ctf.example.com` (required) |
+| `CTFD_TOKEN` | A user API token, from CTFd's Settings > Access Tokens (not an admin token) |
+| `CTFD_SESSION` | The `session` cookie from a browser login, if the event disables tokens |
+| `CTFD_USERNAME` / `CTFD_PASSWORD` | Log in with a username and password instead |
+| `CTFD_CSRF_TOKEN` | Only if the event's ctfd-owl setup requires one |
+| `CTFD_DOWNLOAD_DIR` | Where `download_challenge` writes (default `~/ctfd-downloads`) |
+| `CTFD_EVENT_NAME` / `CTFD_EVENT_ID` | Override the event name and ID used for downloads |
+| `CTFD_MAX_DOWNLOAD_MB` | Skip attachments larger than this (default 500) |
+| `CTFD_USER_AGENT`, `CTFD_TIMEOUT`, `CTFD_CONNECT_TIMEOUT`, `CTFD_READ_TIMEOUT` | HTTP tuning (see [Testing](#testing) for the timeout defaults) |
+
+There are two places to put them:
+
+- **Your shell profile** (`~/.zshrc`, `~/.bashrc`). Agents started from that shell inherit them:
+
+  ```bash
+  export CTFD_URL="https://ctf.example.com"
+  export CTFD_TOKEN="ctfd_..."
+  # optional: download challenges next to your other CTF workspaces
+  export CTFD_DOWNLOAD_DIR="/mnt/c/Users/<you>/Documents/GitHub"
+  ```
+
+- **A `.env` file in this checkout** (gitignored; start from `.env.example`). With the editable install, `ctfd-mcp` finds it from its own source folder, whichever directory the agent starts it in. Use this for agents that do not read your shell profile, such as Windows agents that start it through `wsl.exe --exec`. Variables already set in the environment win over `.env`.
+
+To switch events, change `CTFD_URL` and the credentials, then restart the agent (in Claude Code, reconnect `ctfd` in `/mcp`).
+
+## Add it to your agents
+
+Every agent starts `~/.local/bin/ctfd-mcp` over stdio. The examples use the `/home/kali` home directory; use your own. Restart the agent after changing its config.
+
+### Claude Code
+
+```bash
+claude mcp add --scope user ctfd -- /home/kali/.local/bin/ctfd-mcp
+```
+
+`--scope user` makes it available in every project (it is saved in `~/.claude.json`); `claude mcp list` shows it. Credentials come from the environment Claude Code was started in, or `.env`.
+
+### Codex
+
+`~/.codex/config.toml`. Codex only passes the variables listed in `env_vars` through to the server:
+
+```toml
+[mcp_servers.ctfd]
+command = "/home/kali/.local/bin/ctfd-mcp"
+env_vars = [
+  "CTFD_URL",
+  "CTFD_TOKEN",
+  "CTFD_SESSION",
+  "CTFD_CSRF_TOKEN",
+  "CTFD_USERNAME",
+  "CTFD_PASSWORD",
+  "CTFD_USER_AGENT",
+  "CTFD_TIMEOUT",
+  "CTFD_CONNECT_TIMEOUT",
+  "CTFD_READ_TIMEOUT",
+  "CTFD_DOWNLOAD_DIR",
+  "CTFD_EVENT_NAME",
+  "CTFD_EVENT_ID",
+  "CTFD_MAX_DOWNLOAD_MB",
+]
+```
+
+### Gemini CLI
+
+`~/.gemini/settings.json`, under `mcpServers`. Gemini expands `$VARIABLE` from its own environment; add any other variable the same way:
 
 ```json
-{
-  "mcpServers": {
-    "ctfd": {
-      "command": "uvx",
-      "args": ["ctfd-mcp"],
-      "env": {
-        "CTFD_URL": "https://ctfd.example.com",
-        "CTFD_TOKEN": "your_user_token"
-      }
-    }
+"ctfd": {
+  "command": "/home/kali/.local/bin/ctfd-mcp",
+  "args": [],
+  "env": {
+    "CTFD_URL": "$CTFD_URL",
+    "CTFD_TOKEN": "$CTFD_TOKEN",
+    "CTFD_DOWNLOAD_DIR": "$CTFD_DOWNLOAD_DIR"
   }
 }
 ```
 
-## Codex MCP config example
+### Cursor
+
+`~/.cursor/mcp.json`, under `mcpServers`:
+
+```json
+"ctfd": {
+  "command": "/home/kali/.local/bin/ctfd-mcp",
+  "args": []
+}
+```
+
+### Windows agents, through WSL
+
+Codex, Cursor and Gemini CLI on Windows can run the Linux install through `wsl.exe`. Replace `kali-linux` and `kali` with your distribution (`wsl --list`) and Linux user.
+
+Cursor (`%USERPROFILE%\.cursor\mcp.json`) and Gemini CLI (`%USERPROFILE%\.gemini\settings.json`), under `mcpServers`:
+
+```json
+"ctfd": {
+  "command": "C:\\Windows\\System32\\wsl.exe",
+  "args": ["--distribution", "kali-linux", "--user", "kali", "--cd", "/home/kali",
+           "--exec", "/home/kali/.local/bin/ctfd-mcp"]
+}
+```
+
+Codex (`%USERPROFILE%\.codex\config.toml`):
 
 ```toml
 [mcp_servers.ctfd]
-command = "uvx"
-args = ["ctfd-mcp"]
-
-[mcp_servers.ctfd.env]
-CTFD_URL = "https://ctfd.example.com"
-CTFD_TOKEN = "your_user_token"
+command = "C:\\Windows\\System32\\wsl.exe"
+args = ["--distribution", "kali-linux", "--user", "kali", "--cd", "/home/kali", "--exec", "/home/kali/.local/bin/ctfd-mcp"]
 ```
+
+`wsl.exe --exec` starts the program without a shell, so `~/.zshrc` and `~/.bashrc` are not read: put the credentials in the checkout's `.env`.
+
+### Check that it works
+
+Ask the agent to run `check_auth`. It should report `status: ok` with your username (and, with a token, when the token expires). If it reports `config_error`, the agent did not get `CTFD_URL`: see [Configure credentials](#configure-credentials).
 
 ## Exposed tools
 
@@ -200,7 +272,7 @@ Call `check_auth()` before an event starts, or whenever other tools fail with au
 | `auth_failed` | CTFd rejected the credentials: invalid or expired token, expired session cookie, or wrong username/password. `message` says which when CTFd reports it (for example, an expired token). | Generate a new token in CTFd under Settings > Access Tokens, or refresh `CTFD_SESSION` / `CTFD_PASSWORD`. |
 | `unreachable` | No connection to `CTFD_URL` (DNS, refused connection, TLS error, timeout). | Check the URL, VPN and network. |
 | `error` | Something answered, but not like CTFd (an HTML page, a 404, or no user record). | Check that `CTFD_URL` points at the CTFd instance itself. |
-| `config_error` | Required env vars are missing or invalid. | Set `CTFD_URL` and one auth method (see [Requirements](#requirements)). |
+| `config_error` | Required env vars are missing or invalid. | Set `CTFD_URL` and one auth method (see [Configure credentials](#configure-credentials)). |
 
 `auth_method` reports which credential was used (`password`, `token` or `session`), following the auth priority described below.
 
