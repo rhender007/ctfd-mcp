@@ -188,7 +188,9 @@ async def post_challenge_attempt(challenge_id: int, flag: str):
 @_ctfd_tool(
     "Check that the configured CTFd credentials still work (token not expired, "
     "session still valid). Returns status ok / auth_failed / unreachable / error / "
-    "config_error with the CTFd URL, auth method and username. Never returns secrets."
+    "config_error with the CTFd URL, auth method and username. With a token, also "
+    "lists the account's token expiry dates and adds token_warning when the token "
+    "expires within 3 days. Never returns secrets."
 )
 async def check_auth():
     try:

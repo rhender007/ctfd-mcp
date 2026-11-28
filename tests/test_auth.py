@@ -1,6 +1,7 @@
 """Auth flows: token/session/password, CSRF, login redirects and check_auth."""
 
 import asyncio
+import datetime
 import json
 
 import httpx
@@ -211,6 +212,8 @@ def test_check_auth_ok_with_token(make_client):
                     "data": {"id": 10, "name": "alice", "team_id": 7, "score": 100},
                 },
             )
+        if request.url.path == "/api/v1/tokens":
+            return httpx.Response(200, json={"success": True, "data": []})
         return httpx.Response(404, json={"success": False})
 
     client = make_client(httpx.MockTransport(handler))
@@ -219,13 +222,14 @@ def test_check_auth_ok_with_token(make_client):
     finally:
         run(client.aclose())
 
-    assert calls == ["/api/v1/users/me"]
+    assert calls == ["/api/v1/users/me", "/api/v1/tokens"]
     assert result == {
         "ctfd_url": "https://ctfd.example.com",
         "auth_method": "token",
         "status": "ok",
         "user": {"id": 10, "name": "alice"},
         "team_id": 7,
+        "tokens": [],
     }
     assert "test-token" not in json.dumps(result)
 
@@ -562,3 +566,128 @@ def test_password_login_rejected_nonce_is_a_failure(make_client):
         run(client.aclose())
 
     assert ("GET", "/api/v1/challenges") not in calls
+
+
+# --- token expiry in check_auth (GET /api/v1/tokens) ---
+
+NOW = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=datetime.UTC)
+
+
+def _tokens_transport(tokens_response: httpx.Response, calls: list | None = None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if calls is not None:
+            calls.append(request.url.path)
+        if request.url.path == "/api/v1/users/me":
+            return httpx.Response(
+                200, json={"success": True, "data": {"id": 10, "name": "alice"}}
+            )
+        if request.url.path == "/api/v1/tokens":
+            return tokens_response
+        return httpx.Response(404, json={"success": False})
+
+    return httpx.MockTransport(handler)
+
+
+def _tokens(*expirations):
+    # CTFd 3.8 list view: id, type, expiration (naive UTC ISO dates).
+    data = [
+        {"id": i, "type": "user", "expiration": exp}
+        for i, exp in enumerate(expirations, start=1)
+    ]
+    return httpx.Response(200, json={"success": True, "data": data})
+
+
+@pytest.fixture
+def frozen_now(monkeypatch):
+    monkeypatch.setattr("ctfd_mcp.ctfd_client._utcnow", lambda: NOW)
+
+
+def test_check_auth_warns_when_the_token_expires_soon(make_client, frozen_now):
+    client = make_client(_tokens_transport(_tokens("2026-11-30T12:00:00")))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert result["status"] == "ok"
+    assert result["tokens"] == [
+        {"id": 1, "expiration": "2026-11-30T12:00:00", "expires_in_days": 2.0}
+    ]
+    assert result["token_expires_in_days"] == 2.0
+    assert result["token_warning"].startswith("Your token expires in 2.0 days")
+    assert "Settings > Access Tokens" in result["token_warning"]
+
+
+def test_check_auth_no_warning_for_a_distant_expiry(make_client, frozen_now):
+    client = make_client(_tokens_transport(_tokens("2026-12-28T12:00:00")))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert result["token_expires_in_days"] == 30.0
+    assert "token_warning" not in result
+
+
+def test_check_auth_several_tokens_ignores_expired_ones(make_client, frozen_now):
+    # One long-expired token, two unexpired: the one in use is one of those two.
+    response = _tokens(
+        "2026-01-01T00:00:00", "2026-11-29T00:00:00", "2027-01-01T00:00:00"
+    )
+    client = make_client(_tokens_transport(response))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert "token_expires_in_days" not in result
+    assert result["token_warning"].startswith(
+        "One of your 2 unexpired tokens expires in 0.5 days"
+    )
+    assert "does not say which one" in result["token_warning"]
+
+
+def test_check_auth_token_without_expiry(make_client, frozen_now):
+    client = make_client(_tokens_transport(_tokens(None)))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert result["tokens"][0]["expires_in_days"] is None
+    assert "token_warning" not in result
+    assert "token_expires_in_days" not in result
+
+
+def test_check_auth_token_list_failure_keeps_status_ok(make_client, frozen_now):
+    denied = httpx.Response(403, json={"success": False})
+    client = make_client(_tokens_transport(denied))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert result["status"] == "ok"
+    assert result["tokens_note"].startswith("Could not list your tokens")
+
+
+def test_check_auth_password_mode_skips_token_list(make_client):
+    calls: list = []
+    transport = _login_handler(calls, login_ok=True, api_responses=[])
+
+    def with_me(request):
+        if request.url.path == "/api/v1/users/me":
+            return httpx.Response(
+                200, json={"success": True, "data": {"id": 10, "name": "alice"}}
+            )
+        return transport.handler(request)
+
+    client = make_client(httpx.MockTransport(with_me), config=PASSWORD_CONFIG)
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert result["status"] == "ok"
+    assert "tokens" not in result
+    assert ("GET", "/api/v1/tokens") not in calls

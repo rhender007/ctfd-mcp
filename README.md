@@ -75,7 +75,7 @@ CTFD_TOKEN = "your_user_token"
 
 ## Exposed tools
 
-- `check_auth()` — verify the configured credentials against CTFd (see [Checking your credentials](#checking-your-credentials)). Returns `status`, `ctfd_url`, `auth_method` and, when valid, `user` and `team_id`. Never returns the token, cookie or password.
+- `check_auth()` — verify the configured credentials against CTFd (see [Checking your credentials](#checking-your-credentials)). Returns `status`, `ctfd_url`, `auth_method` and, when valid, `user` and `team_id`; with token auth, also token expiry dates and a `token_warning` when the token expires within 3 days. Never returns the token, cookie or password.
 - `get_challenge_list(category?, only_unsolved?)` — list visible challenges, optional category/unsolved filter. Each entry has `solves` (how many accounts solved it: sort unsolved challenges by it to find the easiest points) and `locked` (`true` when prerequisite challenges must be solved first; CTFd then hides `solves`, and may show the name and category as `???`).
 - `get_challenge(challenge_id)` — description (HTML + `description_text`), metadata, attachment URLs, solved status, `solves`, `attempts` / `max_attempts` / `attempts_remaining` (`null` when attempts are unlimited) and `hints` (`id`, `title`, `cost`, `unlocked`, plus `content` for unlocked hints). Hints are never unlocked by this server, since unlocking can cost points: unlock them in the CTFd UI, then read them with `get_challenge_hints` or `get_hint`.
 - `get_challenge_hints(challenge_id)` — the hints you have already unlocked for a challenge, with `content`, plus the `locked` ones (`id`, `title`, `cost`) so you can decide what to unlock in the CTFd UI.
@@ -112,7 +112,7 @@ Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd 
 | `get_scoreboard_list` | `GET /api/v1/scoreboard`, plus `GET /api/v1/users/me` to find your row |
 | `get_scoreboard_detail` | `GET /api/v1/scoreboard/top/{count}`, plus `GET /api/v1/challenges` for challenge names and `GET /api/v1/users/me` to mark your row |
 | `get_notification_list` | `GET /api/v1/notifications` (the spec misspells the operation ID as `get_notificantion_list`) |
-| `check_auth` | `GET /api/v1/users/me`, reported as a status |
+| `check_auth` | `GET /api/v1/users/me`, reported as a status; with token auth also `GET /api/v1/tokens` |
 | `my_progress` | `GET /api/v1/users/me` and `/users/me/solves`, or `/teams/me` and `/teams/me/solves` in team mode |
 | `start_container` / `stop_container` | Plugin endpoints: ctfd-whale `/api/v1/containers`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/*` |
 
@@ -154,6 +154,13 @@ Call `check_auth()` before an event starts, or whenever other tools fail with au
 | `config_error` | Required env vars are missing or invalid. | Set `CTFD_URL` and one auth method (see [Requirements](#requirements)). |
 
 `auth_method` reports which credential was used (`password`, `token` or `session`), following the auth priority described below.
+
+With token auth, `check_auth` also reads `GET /api/v1/tokens` so a token cannot expire unnoticed mid-event:
+
+- `tokens`: every API token on the account, with `expiration` and `expires_in_days`.
+- `token_expires_in_days`: the token in use, when it can be identified. CTFd does not say which token is in use, but it must be an unexpired one, so this is set when the account has exactly one.
+- `token_warning`: added when that token (or, with several unexpired tokens, the soonest one) expires within 3 days.
+- `tokens_note`: set instead of the above when the list could not be read; `status` is unaffected.
 
 CTFd sends expired sessions and rejected logins to `/login` with a redirect. `check_auth` does not follow that redirect, so these show up as `auth_failed` instead of a confusing HTML response.
 

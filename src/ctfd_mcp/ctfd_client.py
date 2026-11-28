@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import re
 from typing import Any
 
@@ -40,6 +41,26 @@ _RETRYABLE_STATUSES = frozenset({502, 503, 504})
 
 # Published write-ups longer than this are cut (and marked truncated).
 SOLUTION_MAX_CHARS = 20_000
+
+# check_auth warns when the API token expires within this many days.
+TOKEN_WARNING_DAYS = 3
+
+
+def _utcnow() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC)
+
+
+def _parse_datetime(value: Any) -> datetime.datetime | None:
+    """Parse CTFd's ISO dates; naive values are UTC. None if missing or invalid."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.UTC)
+    return parsed
 
 
 class CTFdClient(ContainerMixin):
@@ -791,12 +812,69 @@ class CTFdClient(ContainerMixin):
                 "status": "error",
                 "message": "CTFd answered without a user record. Check CTFD_URL.",
             }
-        return {
+        ok = {
             **result,
             "status": "ok",
             "user": {"id": me.get("id"), "name": me.get("name")},
             "team_id": me.get("team_id"),
         }
+        if self.auth_method == "token":
+            ok.update(await self._token_expiry())
+        return ok
+
+    async def _token_expiry(self) -> dict[str, Any]:
+        """
+        Expiry of the account's API tokens (GET /api/v1/tokens), with a warning
+        when the token in use expires within TOKEN_WARNING_DAYS.
+
+        CTFd lists tokens without saying which one this server uses. The
+        configured token just worked, so it is one of the unexpired ones: with a
+        single unexpired token the warning is exact, otherwise it names the
+        soonest expiry.
+        """
+        try:
+            payload = await self._request("GET", "/api/v1/tokens")
+        except CTFdClientError as exc:
+            return {"tokens_note": f"Could not list your tokens: {exc}"}
+
+        now = _utcnow()
+        tokens = []
+        for item in payload.get("data") or []:
+            if not isinstance(item, dict):
+                continue
+            expires = _parse_datetime(item.get("expiration"))
+            days = (
+                round((expires - now).total_seconds() / 86400, 1) if expires else None
+            )
+            tokens.append(
+                {
+                    "id": item.get("id"),
+                    "expiration": item.get("expiration"),
+                    "expires_in_days": days,
+                }
+            )
+        info: dict[str, Any] = {"tokens": tokens}
+
+        unexpired = [
+            t
+            for t in tokens
+            if t["expires_in_days"] is None or t["expires_in_days"] > 0
+        ]
+        dated = [t for t in unexpired if t["expires_in_days"] is not None]
+        if len(unexpired) == 1 and dated:
+            info["token_expires_in_days"] = dated[0]["expires_in_days"]
+        soonest = min(dated, key=lambda t: t["expires_in_days"], default=None)
+        if soonest and soonest["expires_in_days"] <= TOKEN_WARNING_DAYS:
+            when = f"{soonest['expires_in_days']} days ({soonest['expiration']})"
+            renew = "Generate a new one in CTFd under Settings > Access Tokens."
+            if len(unexpired) == 1:
+                info["token_warning"] = f"Your token expires in {when}. {renew}"
+            else:
+                info["token_warning"] = (
+                    f"One of your {len(unexpired)} unexpired tokens expires in {when}; "
+                    f"CTFd does not say which one this server uses. {renew}"
+                )
+        return info
 
     async def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         """
