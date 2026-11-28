@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -68,123 +70,107 @@ async def _get_client() -> CTFdClient:
     return _client
 
 
-@mcp.tool(
-    description="List visible challenges. Optional filter by category and unsolved only."
-)
+def _map_errors(func: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    """Turn any exception from a tool or resource into a readable MCP error."""
+
+    @functools.wraps(func)
+    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await func(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - map to user-friendly MCP error
+            raise _format_error(exc) from exc
+
+    return wrapper
+
+
+def _ctfd_tool(description: str):
+    """Register an MCP tool with error mapping. The signature is kept for the schema."""
+
+    def decorator(func: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+        wrapped = _map_errors(func)
+        mcp.tool(description=description)(wrapped)
+        return wrapped
+
+    return decorator
+
+
+@_ctfd_tool("List visible challenges. Optional filter by category and unsolved only.")
 async def list_challenges(category: str | None = None, only_unsolved: bool = False):
     client = await _get_client()
-    try:
-        return await client.list_challenges(
-            category=category, only_unsolved=only_unsolved
-        )
-    except Exception as exc:  # noqa: BLE001 - map to user-friendly MCP error
-        raise _format_error(exc)
+    return await client.list_challenges(category=category, only_unsolved=only_unsolved)
 
 
-@mcp.tool(
-    description=(
-        "Get challenge details by ID: description, files, connection info, solves, "
-        "attempts / max_attempts / attempts_remaining (null = unlimited) and hints "
-        "(content only for unlocked hints)."
-    )
+@_ctfd_tool(
+    "Get challenge details by ID: description, files, connection info, solves, "
+    "attempts / max_attempts / attempts_remaining (null = unlimited) and hints "
+    "(content only for unlocked hints)."
 )
 async def challenge_details(challenge_id: int):
     client = await _get_client()
-    try:
-        return await client.get_challenge(challenge_id)
-    except Exception as exc:  # noqa: BLE001 - map to user-friendly MCP error
-        raise _format_error(exc)
+    return await client.get_challenge(challenge_id)
 
 
-@mcp.tool(
-    description=(
-        "Submit a flag for a challenge ID. Returns CTFd's status and message: "
-        "correct, incorrect, already_solved, partial, or a refusal such as paused, "
-        "ratelimited (too fast, or no tries remaining: stop guessing) and forbidden "
-        "(e.g. the CTF has ended). Check attempts_remaining in challenge_details first."
-    )
+@_ctfd_tool(
+    "Submit a flag for a challenge ID. Returns CTFd's status and message: "
+    "correct, incorrect, already_solved, partial, or a refusal such as paused, "
+    "ratelimited (too fast, or no tries remaining: stop guessing) and forbidden "
+    "(e.g. the CTF has ended). Check attempts_remaining in challenge_details first."
 )
 async def submit_flag(challenge_id: int, flag: str):
     client = await _get_client()
-    try:
-        return await client.submit_flag(challenge_id, flag)
-    except Exception as exc:  # noqa: BLE001 - map to user-friendly MCP error
-        raise _format_error(exc)
+    return await client.submit_flag(challenge_id, flag)
 
 
-@mcp.tool(
-    description=(
-        "Check that the configured CTFd credentials still work (token not expired, "
-        "session still valid). Returns status ok / auth_failed / unreachable / error / "
-        "config_error with the CTFd URL, auth method and username. Never returns secrets."
-    )
+@_ctfd_tool(
+    "Check that the configured CTFd credentials still work (token not expired, "
+    "session still valid). Returns status ok / auth_failed / unreachable / error / "
+    "config_error with the CTFd URL, auth method and username. Never returns secrets."
 )
 async def check_auth():
     try:
         client = await _get_client()
     except ConfigError as exc:
         return {"status": "config_error", "message": str(exc)}
-    try:
-        return await client.check_auth()
-    except Exception as exc:  # noqa: BLE001
-        raise _format_error(exc)
+    return await client.check_auth()
 
 
-@mcp.tool(
-    description=(
-        "Get scoreboard standings (pos, name, score; team members in team mode). "
-        "Returns the top `limit` entries (default 10; 0 or null for all) plus the total count. "
-        "Your own row (your team's in team mode) is marked me=true and returned as `me`; "
-        "if you are outside the top `limit`, `around_me` lists you with `neighbors` rows "
-        "above and below (default 2)."
-    )
+@_ctfd_tool(
+    "Get scoreboard standings (pos, name, score; team members in team mode). "
+    "Returns the top `limit` entries (default 10; 0 or null for all) plus the total count. "
+    "Your own row (your team's in team mode) is marked me=true and returned as `me`; "
+    "if you are outside the top `limit`, `around_me` lists you with `neighbors` rows "
+    "above and below (default 2)."
 )
 async def scoreboard(limit: int | None = 10, neighbors: int = 2):
     client = await _get_client()
-    try:
-        return await client.get_scoreboard(limit=limit, neighbors=neighbors)
-    except Exception as exc:  # noqa: BLE001
-        raise _format_error(exc)
+    return await client.get_scoreboard(limit=limit, neighbors=neighbors)
 
 
-@mcp.tool(
-    description=(
-        "Get your own score, place and solved challenges with a per-category count. "
-        "In team mode, score, place and solves are the team's."
-    )
+@_ctfd_tool(
+    "Get your own score, place and solved challenges with a per-category count. "
+    "In team mode, score, place and solves are the team's."
 )
 async def my_progress():
     client = await _get_client()
-    try:
-        return await client.get_progress()
-    except Exception as exc:  # noqa: BLE001
-        raise _format_error(exc)
+    return await client.get_progress()
 
 
-@mcp.tool(
-    description="Unified start: detects plugin (whale/ctfd-owl/k8s) and starts container."
-)
+@_ctfd_tool("Unified start: detects plugin (whale/ctfd-owl/k8s) and starts container.")
 async def start_container(challenge_id: int):
     client = await _get_client()
-    try:
-        return await client.start_container(challenge_id)
-    except Exception as exc:  # noqa: BLE001
-        raise _format_error(exc)
+    return await client.start_container(challenge_id)
 
 
-@mcp.tool(
-    description="Unified stop: whale requires container_id; ctfd-owl/k8s require challenge_id."
+@_ctfd_tool(
+    "Unified stop: whale requires container_id; ctfd-owl/k8s require challenge_id."
 )
 async def stop_container(
     container_id: int | None = None, challenge_id: int | None = None
 ):
     client = await _get_client()
-    try:
-        return await client.stop_container(
-            container_id=container_id, challenge_id=challenge_id
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise _format_error(exc)
+    return await client.stop_container(
+        container_id=container_id, challenge_id=challenge_id
+    )
 
 
 @mcp.resource(
@@ -194,13 +180,10 @@ async def stop_container(
     description="Challenge description plus attachment URLs.",
     mime_type="text/markdown",
 )
+@_map_errors
 async def challenge_resource(challenge_id: int):
     client = await _get_client()
-    try:
-        details = await client.get_challenge(challenge_id)
-    except Exception as exc:  # noqa: BLE001
-        raise _format_error(exc)
-    return _challenge_markdown(details)
+    return _challenge_markdown(await client.get_challenge(challenge_id))
 
 
 def _challenge_markdown(details: dict[str, Any]) -> str:

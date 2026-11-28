@@ -1616,6 +1616,17 @@ def test_flag_submission_is_never_retried(make_client):
     assert calls == [("POST", "/api/v1/challenges/attempt")]
 
 
+def test_server_tools_format_config_errors(monkeypatch: pytest.MonkeyPatch):
+    async def missing_config():
+        raise ConfigError("CTFD_URL is not set.")
+
+    monkeypatch.setattr("ctfd_mcp.server._get_client", missing_config)
+    with pytest.raises(RuntimeError, match="Configuration error: CTFD_URL is not set"):
+        run(list_challenges())
+    with pytest.raises(RuntimeError, match="Configuration error"):
+        run(scoreboard())
+
+
 def test_server_check_auth_tool(monkeypatch: pytest.MonkeyPatch):
     class StubClient:
         async def check_auth(self):
