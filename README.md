@@ -10,17 +10,19 @@ MCP server that lets a regular CTFd user list challenges, read details, start/st
 
 ## Install
 
-You need Python 3.13 and [uv](https://docs.astral.sh/uv/). The `ctfd-mcp` package on PyPI is the upstream 0.1.x release, without the tools added in 0.2.0, so install from this checkout:
+You need Python 3.13 and [pipx](https://pipx.pypa.io/). The `ctfd-mcp` package on PyPI is the upstream 0.1.x release, without the tools added in 0.2.0, so install from this checkout, as an editable pipx install:
 
 ```bash
 git clone https://github.com/rhender007/ctfd-mcp.git
 cd ctfd-mcp
-uv tool install --python 3.13 --editable .
+pipx install --python python3.13 --editable .
 ```
 
-This puts `ctfd-mcp` in `~/.local/bin` (`uv tool list` shows it). Your agents start it as a stdio MCP server; you don't run it yourself.
+This puts `ctfd-mcp` in `~/.local/bin` (`pipx list` shows it). Your agents start it as a stdio MCP server; you don't run it yourself.
 
-The install is editable: it runs the code in this checkout, so `git pull` and a restart of the agent pick up changes. After a pull that changes dependencies or the version, reinstall with `uv tool install --python 3.13 --editable . --force`.
+The install is editable: it runs the code in this checkout, so `git pull` and a restart of the agent pick up changes. After a pull that changes dependencies or the version, run `pipx reinstall --python python3.13 ctfd-mcp`. It rebuilds the environment and keeps the editable link. (`pipx install --force` reuses the old environment and can leave outdated dependencies behind.)
+
+If you installed it with `uv tool` before, remove that first: `uv tool uninstall ctfd-mcp`. Both put the `ctfd-mcp` command in `~/.local/bin`, so agent configs keep working after the switch.
 
 ## Configure credentials
 
@@ -330,6 +332,8 @@ If something breaks or you have questions, reach out:
 - Timeouts are configurable via env: `CTFD_TIMEOUT` (total), `CTFD_CONNECT_TIMEOUT`, `CTFD_READ_TIMEOUT` (seconds). Defaults are 20s total / 10s connect / 15s read.
 
 ## Development
+
+Development uses [uv](https://docs.astral.sh/uv/) for a separate environment with the test and lint tools; the pipx install above is what your agents run.
 
 - Dev dependencies: `uv sync --group dev`
 - Lint/format: `uv run ruff check .` and `uv run ruff format .`
