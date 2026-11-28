@@ -505,3 +505,75 @@ def test_instance_actions_wait_for_the_shared_lock(make_client):
 
     status = _run(client, lambda c: scenario())
     assert status["started"] is True
+
+
+# --- extend_all_active_instances ------------------------------------------------
+
+LISTING = [
+    {"id": 1, "name": "Pwn Box", "category": "Pwn", "type": "dynamic_docker"},
+    {"id": 2, "name": "Owl Web", "category": "Web", "type": "dynamic_check_docker"},
+    {"id": 3, "name": "Kube", "category": "Misc", "type": "k8s"},
+    {"id": 4, "name": "Plain", "category": "Misc", "type": "standard"},
+]
+OWL_RUNNING = (
+    200,
+    {
+        "success": True,
+        "type": "http",
+        "domain": "owl.example.com",
+        "remaining_time": 600,
+    },
+)
+K8S_RUNNING = (
+    200,
+    {
+        "ConnectionURL": "https://k.example.com",
+        "InstanceRunning": True,
+        "ThisChallengeInstance": True,
+    },
+)
+
+
+def test_extend_all_extends_each_running_instance(make_client):
+    fake = FakeInstances(
+        {
+            ("GET", "/api/v1/challenges"): [(200, {"success": True, "data": LISTING})],
+            ("GET", FRANKLI): [RUNNING],
+            ("PATCH", FRANKLI): [(200, {"success": True, "message": "Renewed"})],
+            ("GET", OWL): [OWL_RUNNING],
+            ("PATCH", OWL): [
+                (200, {"success": False, "msg": "Max renewal times exceed."})
+            ],
+            ("GET", "/api/v1/k8s/get"): [K8S_RUNNING],
+        }
+    )
+    client = _client(make_client, fake)
+    client._csrf_token = "csrf"
+    result = _run(client, lambda c: c.extend_all_active_instances())
+
+    by_id = {r["challenge_id"]: r for r in result["extended"]}
+    assert by_id[1]["extended"] is True and by_id[1]["message"] == "Renewed"
+    assert by_id[1]["remaining_seconds"] == 3500
+    assert (
+        by_id[2]["extended"] is False
+        and "Max renewal times exceed" in by_id[2]["error"]
+    )
+    assert by_id[3]["extended"] is False and "not supported" in by_id[3]["error"]
+    assert 4 not in by_id  # no instance
+    assert not fake.requested("POST", FRANKLI) and not fake.requested(
+        "POST", OWL
+    )  # nothing started
+
+
+def test_extend_all_with_nothing_running(make_client):
+    fake = FakeInstances(
+        {
+            ("GET", "/api/v1/challenges"): [
+                (200, {"success": True, "data": LISTING[:1]})
+            ],
+            ("GET", FRANKLI): [IDLE],
+        }
+    )
+    result = _run(_client(make_client, fake), lambda c: c.extend_all_active_instances())
+    assert result == {"extended": [], "checked": 1, "errors": []}
+    assert not fake.requested("PATCH", FRANKLI)

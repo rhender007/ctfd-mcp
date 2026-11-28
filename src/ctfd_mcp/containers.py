@@ -533,6 +533,41 @@ class ContainerMixin:
         status = await self._whale_status(challenge_id)
         return self._trim_none({**status, "message": _plugin_message(payload)})
 
+    async def extend_all_active_instances(self) -> dict[str, Any]:
+        """
+        Extend every running instance (see get_active_instances), one at a time.
+        Never starts a stopped instance. Each extension is reported separately,
+        including refusals (renewal cap, rate limit, k8s).
+        """
+        async with self._serial_lock():
+            active = await self.get_active_instances()
+            results = []
+            for instance in active["running"]:
+                entry = {
+                    "challenge_id": instance["challenge_id"],
+                    "name": instance.get("name"),
+                }
+                try:
+                    status = await self._extend_container_unlocked(
+                        instance["challenge_id"]
+                    )
+                except CTFdClientError as exc:
+                    results.append({**entry, "extended": False, "error": str(exc)})
+                    continue
+                kept = ("remaining_seconds", "expires_at", "message")
+                results.append(
+                    {
+                        **entry,
+                        "extended": True,
+                        **{k: status[k] for k in kept if k in status},
+                    }
+                )
+            return {
+                "extended": results,
+                "checked": active["checked"],
+                "errors": active["errors"],
+            }
+
     async def extend_container(self, challenge_id: int) -> dict[str, Any]:
         """Extend your instance's time; see _extend_container_unlocked."""
         async with self._serial_lock():

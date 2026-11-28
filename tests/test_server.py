@@ -174,6 +174,7 @@ def test_tool_descriptions_say_whether_they_change_anything():
         "fetch_challenge_hints",
         "start_container",
         "extend_container",
+        "extend_all_active_instances",
         "stop_container",
     }
     read_only = set(tools) - changes_things

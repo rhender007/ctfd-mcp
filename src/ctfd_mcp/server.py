@@ -363,6 +363,16 @@ async def extend_container(challenge_id: int):
 
 
 @_ctfd_tool(
+    "Extend (renew) every instance that is running now, one at a time, and report "
+    "each result (new remaining_seconds / expires_at, or why the plugin refused: "
+    "renewal cap, rate limit, k8s). Never starts a stopped instance."
+)
+async def extend_all_active_instances():
+    client = await _get_client()
+    return await client.extend_all_active_instances()
+
+
+@_ctfd_tool(
     "Stop your instance for a challenge (by challenge_id). container_id is only "
     "needed for the legacy /api/v1/containers plugin."
     " Stops (destroys) the instance, losing its state; never starts one."

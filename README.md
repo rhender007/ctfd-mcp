@@ -208,6 +208,7 @@ These ask pipx for its own paths, which differ between pipx versions (`~/.local/
 - `get_container_status(challenge_id)` — whether your instance is running, how to connect (`connection_info`) and how long it has left (`remaining_seconds`, `expires_at`).
 - `get_active_instances()` — your running instances: checks every unlocked challenge that has one and returns the running ones, so you can find which challenge holds your one instance. Read-only.
 - `extend_container(challenge_id)` — extend (renew) your instance's time and return its new status. ctfd-whale and ctfd-owl only.
+- `extend_all_active_instances()` — extend every instance that is running now, one at a time, reporting each result or refusal. Never starts a stopped instance.
 - `stop_container(challenge_id?, container_id?)` — stop your instance, by `challenge_id`. `container_id` is only needed for the legacy `/api/v1/containers` plugin.
 - `get_scoreboard_list(limit?, neighbors?)` — standings (`pos`, `name`, `score`, `account_id`, `account_type`, plus `bracket` and team `members` when present). Returns the top `limit` entries (default 10; `0` or `null` for all), `total` (the full number of ranked accounts) and your own position (see [Your position on the scoreboard](#your-position-on-the-scoreboard)).
 - `get_scoreboard_detail(count?, recent?, bracket_id?)` — the top `count` accounts (default 10, max 50) with their solve timelines: `solve_count`, `last_solve` and the `recent` latest solves (default 3) with challenge names, to see what the leaders are solving right now. Awards are not counted as solves. Your own row is marked `"me": true` (your team's in team mode). `bracket_id` limits it to one bracket.
@@ -291,7 +292,7 @@ Every `get_*` tool, plus `check_auth` and `my_progress`, is read-only: it never 
 | `my_progress` | `GET /api/v1/users/me` and `/users/me/solves`, or `/teams/me` and `/teams/me/solves` in team mode |
 | `get_new_challenges` / `fetch_new_challenges` | `GET /api/v1/challenges` compared with the event's `.ctfd-mcp-download.json`; fetch then downloads each like `download_challenge` |
 | `download_challenge` | `GET /api/v1/challenges` (to find a name), `GET /api/v1/challenges/{challenge_id}`, the signed attachment URLs, and the site's page title for the event name |
-| `start_container` / `get_container_status` / `get_active_instances` / `extend_container` / `stop_container` | Plugin endpoints, by challenge type: ctfd-whale `/api/v1/plugins/ctfd-whale/container` or `/plugins/ctfd-whale/container`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/{create,get,delete}` (see [Challenge instances](#challenge-instances)) |
+| `start_container` / `get_container_status` / `get_active_instances` / `extend_container` / `extend_all_active_instances` / `stop_container` | Plugin endpoints, by challenge type: ctfd-whale `/api/v1/plugins/ctfd-whale/container` or `/plugins/ctfd-whale/container`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/{create,get,delete}` (see [Challenge instances](#challenge-instances)) |
 
 Renamed in 0.2.0: `list_challenges` -> `get_challenge_list`, `challenge_details` -> `get_challenge`, `submit_flag` -> `post_challenge_attempt`. Update any permission rules that name them, for example `mcp__ctfd__submit_flag`.
 
