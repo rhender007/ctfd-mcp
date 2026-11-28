@@ -49,7 +49,7 @@ uvx --from . ctfd-mcp
 ```json
 {
   "mcpServers": {
-    "ctfd-mcp": {
+    "ctfd": {
       "command": "uvx",
       "args": ["ctfd-mcp"],
       "env": {
@@ -64,11 +64,11 @@ uvx --from . ctfd-mcp
 ## Codex MCP config example
 
 ```toml
-[mcp_servers.ctfd-mcp]
+[mcp_servers.ctfd]
 command = "uvx"
 args = ["ctfd-mcp"]
 
-[mcp_servers.ctfd-mcp.env]
+[mcp_servers.ctfd.env]
 CTFD_URL = "https://ctfd.example.com"
 CTFD_TOKEN = "your_user_token"
 ```
