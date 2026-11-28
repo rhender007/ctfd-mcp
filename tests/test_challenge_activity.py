@@ -4,8 +4,12 @@ import httpx
 import pytest
 from support import run
 
-from ctfd_mcp.ctfd_client import AuthError, ForbiddenError
-from ctfd_mcp.server import get_challenge_solves, get_user_private_submissions
+from ctfd_mcp.ctfd_client import AuthError, ForbiddenError, NotFoundError
+from ctfd_mcp.server import (
+    get_challenge_solution,
+    get_challenge_solves,
+    get_user_private_submissions,
+)
 
 
 def _transport(routes: dict, calls: list | None = None):
@@ -247,3 +251,110 @@ def test_own_submissions_tool(monkeypatch: pytest.MonkeyPatch):
         "challenge_id": 5,
         "limit": 1,
     }
+
+
+# --- get_challenge_solution ------------------------------------------------
+
+
+def _solution_routes(state, solution_id, content=None):
+    routes = {
+        "/api/v1/challenges/5/solution": (
+            200,
+            {"success": True, "data": {"id": solution_id, "state": state}},
+        )
+    }
+    if solution_id is not None:
+        data = {"id": solution_id, "challenge_id": 5, "state": state}
+        if content is not None:  # CTFd's "unlocked" view
+            data.update(content=content, html=f"<p>{content}</p>")
+        routes[f"/api/v1/solutions/{solution_id}"] = (
+            200,
+            {"success": True, "data": data},
+        )
+    return routes
+
+
+def test_solution_visible(make_client):
+    calls: list = []
+    routes = _solution_routes("visible", 3, "Use the padding oracle.")
+    client = make_client(_transport(routes, calls))
+    try:
+        result = run(client.get_challenge_solution(5))
+    finally:
+        run(client.aclose())
+
+    assert result == {
+        "challenge_id": 5,
+        "state": "visible",
+        "available": True,
+        "content": "Use the padding oracle.",
+    }
+    assert [c[1] for c in calls] == [
+        "/api/v1/challenges/5/solution",
+        "/api/v1/solutions/3",
+    ]
+
+
+@pytest.mark.parametrize(
+    "state,expected",
+    [
+        ("solved", "once you solve the challenge"),
+        ("hidden", "No solution has been published"),
+        (None, "No solution has been published"),
+    ],
+)
+def test_solution_not_available(make_client, state, expected):
+    calls: list = []
+    client = make_client(_transport(_solution_routes(state, None), calls))
+    try:
+        result = run(client.get_challenge_solution(5))
+    finally:
+        run(client.aclose())
+
+    assert result["available"] is False
+    assert expected in result["message"]
+    assert len(calls) == 1  # no request for the content
+
+
+def test_solution_locked_view_has_no_content(make_client):
+    client = make_client(_transport(_solution_routes("solved", 3, content=None)))
+    try:
+        result = run(client.get_challenge_solution(5))
+    finally:
+        run(client.aclose())
+
+    assert result["available"] is False
+
+
+def test_solution_long_writeup_is_truncated(make_client, monkeypatch):
+    monkeypatch.setattr("ctfd_mcp.ctfd_client.SOLUTION_MAX_CHARS", 10)
+    client = make_client(_transport(_solution_routes("visible", 3, "x" * 25)))
+    try:
+        result = run(client.get_challenge_solution(5))
+    finally:
+        run(client.aclose())
+
+    assert result["content"] == "x" * 10
+    assert result["truncated"] is True
+    assert result["length"] == 25
+
+
+def test_solution_endpoint_missing(make_client):
+    client = make_client(_transport({}))  # older CTFd: 404
+    try:
+        with pytest.raises(NotFoundError, match="predates solutions"):
+            run(client.get_challenge_solution(5))
+    finally:
+        run(client.aclose())
+
+
+def test_solution_tool(monkeypatch: pytest.MonkeyPatch):
+    class StubClient:
+        async def get_challenge_solution(self, challenge_id):
+            return {"challenge_id": challenge_id, "available": False}
+
+    async def stub():
+        return StubClient()
+
+    monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
+    assert run(get_challenge_solution(5))["challenge_id"] == 5

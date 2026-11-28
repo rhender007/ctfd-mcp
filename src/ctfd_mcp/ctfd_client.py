@@ -38,6 +38,9 @@ __all__ = [
 # Gateway errors CTFd instances throw under load (typically at event start).
 _RETRYABLE_STATUSES = frozenset({502, 503, 504})
 
+# Published write-ups longer than this are cut (and marked truncated).
+SOLUTION_MAX_CHARS = 20_000
+
 
 class CTFdClient(ContainerMixin):
     """Thin async wrapper over the CTFd REST API for user-level actions."""
@@ -468,6 +471,51 @@ class CTFdClient(ContainerMixin):
             "count": len(submissions),
             "submissions": shown,
         }
+
+    async def get_challenge_solution(self, challenge_id: int) -> dict[str, Any]:
+        """
+        The organizers' published solution (write-up) for a challenge (CTFd 3.8+).
+
+        GET /api/v1/challenges/{id}/solution says whether one is visible to you
+        (state "visible", or "solved" once you solve it); the content comes from
+        GET /api/v1/solutions/{solution_id}. Long write-ups are cut at
+        SOLUTION_MAX_CHARS characters.
+        """
+        try:
+            payload = await self._request(
+                "GET", f"/api/v1/challenges/{challenge_id}/solution"
+            )
+        except NotFoundError as exc:
+            raise NotFoundError(
+                "No solution endpoint for this challenge: it is hidden or does not "
+                "exist, or this CTFd predates solutions (added in CTFd 3.8)."
+            ) from exc
+        data = payload.get("data") or {}
+        state = data.get("state")
+        result: dict[str, Any] = {"challenge_id": challenge_id, "state": state}
+        solution_id = data.get("id")
+        if solution_id is None:
+            message = (
+                "The organizers publish this solution once you solve the challenge."
+                if state == "solved"
+                else "No solution has been published for this challenge."
+            )
+            return {**result, "available": False, "message": message}
+
+        solution = (await self._request("GET", f"/api/v1/solutions/{solution_id}")).get(
+            "data"
+        ) or {}
+        content = solution.get("content")
+        if content is None:
+            return {
+                **result,
+                "available": False,
+                "message": "CTFd did not return the solution content.",
+            }
+        result.update(available=True, content=content[:SOLUTION_MAX_CHARS])
+        if len(content) > SOLUTION_MAX_CHARS:
+            result.update(truncated=True, length=len(content))
+        return result
 
     async def _credentials_work(self) -> bool:
         try:

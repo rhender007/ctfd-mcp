@@ -145,6 +145,16 @@ async def get_user_private_submissions(challenge_id: int, limit: int | None = 20
 
 
 @_ctfd_tool(
+    "The organizers' published solution (write-up) for a challenge, CTFd 3.8+: "
+    "available, state and content. Some events publish solutions to everyone, some "
+    "only after you solve the challenge; otherwise available=false with a message."
+)
+async def get_challenge_solution(challenge_id: int):
+    client = await _get_client()
+    return await client.get_challenge_solution(challenge_id)
+
+
+@_ctfd_tool(
     "Get the hints you have already unlocked for a challenge, with their content, "
     "plus the locked ones (id, title, cost). Never unlocks anything: unlocking can "
     "cost points, so the user does it in the CTFd UI."
