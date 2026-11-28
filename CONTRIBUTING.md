@@ -41,11 +41,11 @@ Tests are grouped by area:
 | `tests/test_hints.py` | `get_challenge_hints`, `get_hint` |
 | `tests/test_notifications.py` | `get_notification_list` |
 | `tests/test_scoreboard.py` | `get_scoreboard_list` (your position), `get_scoreboard_detail`, `my_progress` |
-| `tests/test_downloads.py` | `download_challenge` workspace, re-downloads, safe paths |
+| `tests/test_downloads.py` | `download_challenge` workspace, re-downloads, safe paths, instance start during download, one-at-a-time downloads, `get_new_challenges` / `fetch_new_challenges`, download status in the challenge list |
 | `tests/test_containers.py` | ctfd-whale (legacy API), ctfd-owl and k8s start/stop flows |
-| `tests/test_instances.py` | instance status, start, extend and stop for each plugin |
+| `tests/test_instances.py` | instance status, start, extend and stop for each plugin, `get_active_instances` |
 | `tests/test_http.py` | error mapping, trimmed error bodies, GET retries |
-| `tests/test_server.py` | MCP tool wrappers, error formatting, the challenge resource |
+| `tests/test_server.py` | MCP tool wrappers, error formatting, the challenge resource, read-only / side-effect wording in tool descriptions |
 | `tests/test_config.py` | environment/config loading |
 
 ## Code layout
