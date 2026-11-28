@@ -499,8 +499,10 @@ class CTFdClient(ContainerMixin):
 
         GET /api/v1/challenges/{id}/solution says whether one is visible to you
         (state "visible", or "solved" once you solve it); the content comes from
-        GET /api/v1/solutions/{solution_id}. Long write-ups are cut at
-        SOLUTION_MAX_CHARS characters.
+        GET /api/v1/solutions/{solution_id}. CTFd only sends the content once you
+        have unlocked the solution in its UI. That is free and does not affect
+        scoring, but CTFd records it, so like hints it is left to the user. Long
+        write-ups are cut at SOLUTION_MAX_CHARS characters.
         """
         try:
             payload = await self._request(
@@ -527,13 +529,18 @@ class CTFdClient(ContainerMixin):
             "data"
         ) or {}
         content = solution.get("content")
-        if content is None:
+        if content is None:  # CTFd's "locked" view
             return {
                 **result,
-                "available": False,
-                "message": "CTFd did not return the solution content.",
+                "available": True,
+                "unlocked": False,
+                "message": "The solution is published but not unlocked. Unlock it in "
+                "the CTFd UI (free, and it does not affect scoring, but CTFd records "
+                "that you viewed it), then ask again.",
             }
-        result.update(available=True, content=content[:SOLUTION_MAX_CHARS])
+        result.update(
+            available=True, unlocked=True, content=content[:SOLUTION_MAX_CHARS]
+        )
         if len(content) > SOLUTION_MAX_CHARS:
             result.update(truncated=True, length=len(content))
         return result

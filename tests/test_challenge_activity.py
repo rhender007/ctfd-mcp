@@ -287,6 +287,7 @@ def test_solution_visible(make_client):
         "challenge_id": 5,
         "state": "visible",
         "available": True,
+        "unlocked": True,
         "content": "Use the padding oracle.",
     }
     assert [c[1] for c in calls] == [
@@ -316,14 +317,22 @@ def test_solution_not_available(make_client, state, expected):
     assert len(calls) == 1  # no request for the content
 
 
-def test_solution_locked_view_has_no_content(make_client):
-    client = make_client(_transport(_solution_routes("solved", 3, content=None)))
+def test_solution_published_but_not_unlocked(make_client):
+    # Real CTFd 3.8: until the user unlocks it, /solutions/{id} is the locked view.
+    calls: list = []
+    client = make_client(
+        _transport(_solution_routes("visible", 3, content=None), calls)
+    )
     try:
         result = run(client.get_challenge_solution(5))
     finally:
         run(client.aclose())
 
-    assert result["available"] is False
+    assert result["available"] is True
+    assert result["unlocked"] is False
+    assert "Unlock it in the CTFd UI" in result["message"]
+    assert "content" not in result
+    assert all(method == "GET" for method, _, _ in calls)  # never unlocks
 
 
 def test_solution_long_writeup_is_truncated(make_client, monkeypatch):
