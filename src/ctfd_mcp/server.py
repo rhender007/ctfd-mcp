@@ -305,7 +305,8 @@ async def download_challenge(
 
 @_ctfd_tool(
     "Start your per-player instance for a challenge (ctfd-whale, ctfd-owl or k8s, "
-    "picked from the challenge type) and return its status: running, "
+    "picked from the challenge type), or reuse it if it is already running "
+    "(started=false), and return its status: running, "
     "connection_info, remaining_seconds / expires_at. Plugins usually allow one "
     "instance at a time and about one request per minute."
     " Starts an instance; this server never stops another one to make room."

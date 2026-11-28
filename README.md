@@ -203,7 +203,7 @@ These ask pipx for its own paths, which differ between pipx versions (`~/.local/
 - `get_new_challenges()` — the unlocked challenges you have not downloaded yet, each flagged `new` (appeared since your last download) and `newly_unlocked`, plus the still-locked ones. Read-only.
 - `fetch_new_challenges(start_instance?)` — download all of those, one at a time, exactly like `download_challenge`, starting instances for the unsolved ones (see [Downloading challenges](#downloading-challenges)).
 - `download_challenge(challenge_id?, name?, start_instance?)` — download a challenge, by id or by exact name (case-insensitive), into a local workspace with `problem.md` and its attachments, and by default start its instance (see [Downloading challenges](#downloading-challenges)). Returns the local paths, each file's status and the instance status.
-- `start_container(challenge_id)` — start your per-player instance and return its status (see [Challenge instances](#challenge-instances)).
+- `start_container(challenge_id)` — start your per-player instance, or reuse it if it is already running, and return its status with `started` (see [Challenge instances](#challenge-instances)).
 - `get_container_status(challenge_id)` — whether your instance is running, how to connect (`connection_info`) and how long it has left (`remaining_seconds`, `expires_at`).
 - `get_active_instances()` — your running instances: checks every unlocked challenge that has one and returns the running ones, so you can find which challenge holds your one instance. Read-only.
 - `extend_container(challenge_id)` — extend (renew) your instance's time and return its new status. ctfd-whale and ctfd-owl only.
@@ -260,6 +260,7 @@ Challenges with a per-player instance are served by a plugin, chosen from the ch
 For `dynamic_docker`, the whale routes are tried in the order above (the one that answers is remembered), then the legacy API, then `/api/v1/k8s`, since some events keep the type while serving instances from k8s.
 
 - Status is normalized: `running`, `connection_info` (`nc host port`, `host:port` or a URL), and `remaining_seconds` / `expires_at` (k8s: `expires_at` and `extend_available`). When your one running instance belongs to another challenge, `running` is `false` with a `message` saying so; `get_active_instances` finds which challenge holds it.
+- `start_container` checks first: an instance already running for the challenge is reused, and one running for another challenge is left alone, so no start is sent that the plugin would refuse. Instance start/extend/stop and downloads run one at a time, so parallel tool calls queue instead of racing.
 - The plugins usually allow one instance per player, about one start/extend/stop request per minute, and a limited number of renewals; their refusals come back as errors with the plugin's message (`Request Too Fast!`, `Max renewal count exceed.`).
 - Extending k8s instances is not supported: the plugin's extend endpoint is not documented, and this server does not guess endpoints that change state. Use the CTFd UI.
 - The whale and owl request and response formats come from the plugins' source; none of these plugins run in the stock CTFd image, so they are tested against those formats rather than a live plugin.

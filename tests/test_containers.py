@@ -43,6 +43,7 @@ def test_dynamic_container_flow(make_client):
 
 def test_owl_container_flow(make_client):
     calls: list[tuple[str, str]] = []
+    started = {"yes": False}  # no instance until the POST
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append((request.method, request.url.path))
@@ -58,9 +59,16 @@ def test_owl_container_flow(make_client):
             request.url.path == "/plugins/ctfd-owl/container"
             and request.method == "POST"
         ):
+            started["yes"] = True
             return httpx.Response(
                 200, json={"success": True, "data": {"success": True}}
             )
+        if (
+            request.url.path == "/plugins/ctfd-owl/container"
+            and request.method == "GET"
+            and not started["yes"]
+        ):
+            return httpx.Response(200, json={"success": True})
         if (
             request.url.path == "/plugins/ctfd-owl/container"
             and request.method == "GET"
@@ -192,9 +200,13 @@ def test_k8s_expired_session_is_an_auth_error_not_success(make_client):
     finally:
         run(client.aclose())
 
-    # Retried once after refreshing CSRF, then gave up; never reached /k8s/get.
+    # One status check first; the create is retried once after refreshing CSRF,
+    # then it gives up without polling /k8s/get for the new instance.
     assert calls.count(("POST", "/api/v1/k8s/create")) == 2
-    assert ("GET", "/api/v1/k8s/get") not in calls
+    assert calls.count(("GET", "/api/v1/k8s/get")) == 1
+    assert calls.index(("GET", "/api/v1/k8s/get")) < calls.index(
+        ("POST", "/api/v1/k8s/create")
+    )
 
 
 def test_k8s_server_error_is_trimmed(make_client):

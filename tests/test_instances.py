@@ -66,6 +66,7 @@ def _run(client, coro_fn):
         run(client.aclose())
 
 
+IDLE = (200, {"success": True, "data": {}})
 RUNNING = (
     200,
     {
@@ -126,7 +127,7 @@ def test_whale_start_returns_status_and_message(make_client):
             ("POST", FRANKLI): [
                 (200, {"success": True, "message": "Container created"})
             ],
-            ("GET", FRANKLI): [RUNNING],
+            ("GET", FRANKLI): [IDLE, RUNNING],
         }
     )
     status = _run(_client(make_client, fake), lambda c: c.start_container(1))
@@ -192,7 +193,7 @@ def test_session_login_sends_csrf_with_json_body(make_client):
     fake = FakeInstances(
         {
             ("POST", FRANKLI): [(200, {"success": True})],
-            ("GET", FRANKLI): [RUNNING],
+            ("GET", FRANKLI): [IDLE, RUNNING],
         }
     )
     client = _client(make_client, fake, token=None, session_cookie="s")
@@ -452,3 +453,55 @@ def test_active_instances_none(make_client):
     )
     result = _run(_client(make_client, fake), lambda c: c.get_active_instances())
     assert result == {"running": [], "checked": 0, "errors": []}
+
+
+# --- start reuses a running instance; instance actions queue behind downloads ---
+
+
+def test_start_reuses_a_running_instance(make_client):
+    fake = FakeInstances({("GET", FRANKLI): [RUNNING]})
+    status = _run(_client(make_client, fake), lambda c: c.start_container(1))
+
+    assert status["running"] is True
+    assert status["started"] is False
+    assert not fake.requested("POST", FRANKLI)  # no second start
+
+
+def test_start_does_not_fight_another_challenges_instance(make_client):
+    busy = (
+        403,
+        {
+            "message": "Container already started but not from this challenge",
+            "success": False,
+        },
+    )
+    fake = FakeInstances({("GET", FRANKLI): [busy]})
+    status = _run(_client(make_client, fake), lambda c: c.start_container(1))
+
+    assert status["running"] is False
+    assert "not from this challenge" in status["message"]
+    assert not fake.requested("POST", FRANKLI)
+    assert not fake.requested("DELETE", FRANKLI)
+
+
+def test_instance_actions_wait_for_the_shared_lock(make_client):
+    import asyncio as _asyncio
+
+    fake = FakeInstances(
+        {
+            ("GET", FRANKLI): [IDLE, RUNNING],
+            ("POST", FRANKLI): [(200, {"success": True})],
+        }
+    )
+    client = _client(make_client, fake)
+
+    async def scenario():
+        async with client._serial_lock():  # e.g. a download in progress
+            task = _asyncio.create_task(client.start_container(1))
+            await _asyncio.sleep(0.05)
+            assert not task.done()
+            assert not fake.calls  # nothing sent while the lock is held
+        return await task
+
+    status = _run(client, lambda c: scenario())
+    assert status["started"] is True

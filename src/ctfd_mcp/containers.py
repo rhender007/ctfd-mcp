@@ -487,6 +487,30 @@ class ContainerMixin:
 
     async def start_container(self, challenge_id: int) -> dict[str, Any]:
         """
+        Start your instance for a challenge, or reuse it if it is already running
+        (no second start, which the plugins would refuse and count against their
+        rate limit). Returns its status with `started`.
+        """
+        async with self._serial_lock():
+            return await self._start_or_reuse(challenge_id)
+
+    async def _start_or_reuse(self, challenge_id: int) -> dict[str, Any]:
+        """Reuse a running instance for this challenge, else start one; never stop one."""
+        try:
+            status = await self.get_container_status(challenge_id)
+        except CTFdClientError:
+            status = None  # no status route (legacy plugin): try starting anyway
+        if status and (status.get("running") or status.get("message")):
+            # Running for this challenge, or for another one: leave it alone.
+            return {**status, "started": False}
+        started = await self._start_container_unlocked(challenge_id)
+        running = started.get("running")
+        if running is None:  # legacy/k8s start results have no "running" flag
+            running = bool(started.get("connection_info"))
+        return {**started, "running": running, "started": True}
+
+    async def _start_container_unlocked(self, challenge_id: int) -> dict[str, Any]:
+        """
         Start your instance for a challenge and return its status.
         - dynamic_docker -> ctfd-whale (current and original routes, then the
           legacy /api/v1/containers, then /api/v1/k8s)
@@ -510,6 +534,11 @@ class ContainerMixin:
         return self._trim_none({**status, "message": _plugin_message(payload)})
 
     async def extend_container(self, challenge_id: int) -> dict[str, Any]:
+        """Extend your instance's time; see _extend_container_unlocked."""
+        async with self._serial_lock():
+            return await self._extend_container_unlocked(challenge_id)
+
+    async def _extend_container_unlocked(self, challenge_id: int) -> dict[str, Any]:
         """
         Extend (renew) your instance's time and return its new status. The
         plugins cap how many times an instance can be renewed, and rate-limit
@@ -543,6 +572,15 @@ class ContainerMixin:
         return self._trim_none({**status, "message": _plugin_message(payload)})
 
     async def stop_container(
+        self, *, container_id: int | None = None, challenge_id: int | None = None
+    ) -> dict[str, Any]:
+        """Stop your instance; see _stop_container_unlocked."""
+        async with self._serial_lock():
+            return await self._stop_container_unlocked(
+                container_id=container_id, challenge_id=challenge_id
+            )
+
+    async def _stop_container_unlocked(
         self, *, container_id: int | None = None, challenge_id: int | None = None
     ) -> dict[str, Any]:
         """

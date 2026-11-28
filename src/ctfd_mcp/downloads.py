@@ -13,7 +13,6 @@ and is sanitized for Windows and POSIX, so writes stay inside the event folder.
 
 from __future__ import annotations
 
-import asyncio
 import datetime
 import difflib
 import hashlib
@@ -489,13 +488,6 @@ class DownloadMixin:
             )
         return int(matches[0]["id"])
 
-    def _downloads_lock(self) -> asyncio.Lock:
-        """One download at a time per server, even when tools are called in parallel."""
-        lock = self.__dict__.get("_download_lock")
-        if lock is None:
-            lock = self.__dict__["_download_lock"] = asyncio.Lock()
-        return lock
-
     async def _event_workspace(self) -> tuple[EventInfo, Path]:
         """The event and its folder: <CTFD_DOWNLOAD_DIR or $HOME/GitHub>/<Event>."""
         event = await self.get_event_info()
@@ -571,7 +563,7 @@ class DownloadMixin:
         plugins usually allow one at a time, so later ones report why theirs did
         not start. Never re-downloads, submits flags or stops instances.
         """
-        async with self._downloads_lock():
+        async with self._serial_lock():
             listing = await self.get_new_challenges()
             results = []
             for c in listing["not_downloaded"]:
@@ -623,13 +615,13 @@ class DownloadMixin:
         problems are reported, never fatal to the download. Downloads run one at
         a time.
         """
-        async with self._downloads_lock():
+        async with self._serial_lock():
             return await self._download_one(challenge_id, name, start_instance)
 
     async def _download_one(
         self, challenge_id: int | None, name: str | None, start_instance: bool
     ) -> dict[str, Any]:
-        """download_challenge's work. Callers hold _downloads_lock()."""
+        """download_challenge's work. Callers hold _serial_lock()."""
         cid = await self._resolve_challenge_id(challenge_id, name)
         details = await self.get_challenge(cid)
         event, event_dir = await self._event_workspace()
@@ -759,22 +751,11 @@ class DownloadMixin:
         return result
 
     async def _prepare_instance(self, cid: int) -> dict[str, Any]:
-        """Reuse a running instance for this challenge, else start one; never stop one."""
+        """Reuse or start the instance; problems are returned, never raised."""
         try:
-            status = await self.get_container_status(cid)
-        except CTFdClientError:
-            status = None  # no status route (legacy plugin): try starting anyway
-        if status and (status.get("running") or status.get("message")):
-            # Running here, or running for another challenge: leave it alone.
-            return {**status, "started": False}
-        try:
-            started = await self.start_container(cid)
+            return await self._start_or_reuse(cid)
         except CTFdClientError as exc:
             return {"running": False, "started": False, "error": str(exc)}
-        running = started.get("running")
-        if running is None:  # legacy/k8s start results have no "running" flag
-            running = bool(started.get("connection_info"))
-        return {**started, "running": running, "started": True}
 
     async def _download_attachment(
         self,

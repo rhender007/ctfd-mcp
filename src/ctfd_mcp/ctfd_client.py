@@ -109,6 +109,16 @@ class CTFdClient(ContainerMixin, DownloadMixin):
         # Seconds to wait before each GET retry (see _send).
         self._get_retry_delays: tuple[float, ...] = (0.5, 1.5)
 
+    def _serial_lock(self) -> asyncio.Lock:
+        """
+        Serializes downloads and instance start/extend/stop, so parallel tool
+        calls queue instead of racing each other or the plugins' rate limits.
+        """
+        lock = self.__dict__.get("_serial_lock_obj")
+        if lock is None:
+            lock = self.__dict__["_serial_lock_obj"] = asyncio.Lock()
+        return lock
+
     async def aclose(self) -> None:
         await self._client.aclose()
 
