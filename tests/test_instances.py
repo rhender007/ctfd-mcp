@@ -10,6 +10,7 @@ from support import run
 
 from ctfd_mcp.config import Config
 from ctfd_mcp.ctfd_client import CTFdClientError, ForbiddenError
+from ctfd_mcp.errors import NoInstanceError
 from ctfd_mcp.server import extend_container, get_container_status, stop_container
 
 FRANKLI = "/api/v1/plugins/ctfd-whale/container"
@@ -365,11 +366,30 @@ def test_k8s_extend_is_not_supported(make_client):
         _run(_client(make_client, FakeInstances({})), lambda c: c.extend_container(3))
 
 
-def test_standard_challenge_has_no_instance(make_client):
-    with pytest.raises(CTFdClientError, match="has no per-player instance"):
-        _run(
-            _client(make_client, FakeInstances({})), lambda c: c.get_container_status(4)
-        )
+def test_standard_challenge_status_says_no_instance(make_client):
+    status = _run(
+        _client(make_client, FakeInstances({})), lambda c: c.get_container_status(4)
+    )
+    assert status["has_instance"] is False and status["running"] is False
+    assert "has no per-player instance" in status["message"]
+    assert "'standard' challenge" in status["message"]
+
+
+@pytest.mark.parametrize(
+    "action", ["start_container", "extend_container", "stop_container"]
+)
+def test_standard_challenge_instance_actions_refuse(make_client, action):
+    fake = FakeInstances({})
+    with pytest.raises(NoInstanceError, match="has no per-player instance"):
+        _run(_client(make_client, fake), lambda c: getattr(c, action)(challenge_id=4))
+    assert [r.method for r in fake.calls] == ["GET"]  # only the challenge lookup
+
+
+def test_no_instance_error_is_not_called_an_api_error():
+    from ctfd_mcp.server import _format_error
+
+    message = str(_format_error(NoInstanceError("Warmup has no per-player instance")))
+    assert message == "Warmup has no per-player instance"
 
 
 def test_instance_tools(monkeypatch: pytest.MonkeyPatch):

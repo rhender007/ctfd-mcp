@@ -32,5 +32,9 @@ class RateLimitError(CTFdClientError):
         self.retry_after = retry_after
 
 
+class NoInstanceError(CTFdClientError):
+    """The challenge has no per-player instance (not a whale, owl or k8s type)."""
+
+
 class NetworkError(CTFdClientError):
     """CTFd could not be reached (DNS, connect, TLS or timeout failure)."""

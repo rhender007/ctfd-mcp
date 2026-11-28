@@ -153,7 +153,7 @@ def test_download_by_id_builds_the_workspace(make_downloader, tmp_path):
         "| Challenge ID | 1 |",
         "| Points | 100 |",
         "| Solves | 42 |",
-        "| Attempts | 1 / 3 |",
+        "| Attempts | 1 of 3 used |",
         "| Tags | easy |",
         "| Author | alice |",
         "| Challenge URL | https://ctfd.example.com/challenges#Warm%20Up-1 |",

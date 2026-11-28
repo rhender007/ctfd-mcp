@@ -193,7 +193,9 @@ def render_problem_md(
     max_attempts = details.get("max_attempts")
     attempts = details.get("attempts") or 0
     attempts_text = (
-        f"{attempts} / {max_attempts}" if max_attempts else f"{attempts} (unlimited)"
+        f"{attempts} of {max_attempts} used"
+        if max_attempts
+        else f"{attempts} used, no limit"
     )
     has_instance = _has_instance(details)
     running = bool(instance and instance.get("running"))

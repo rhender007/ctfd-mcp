@@ -18,6 +18,7 @@ from .ctfd_client import (
     NotFoundError,
     RateLimitError,
 )
+from .errors import NoInstanceError
 
 _client: CTFdClient | None = None
 _client_stamp: tuple[int | None, int | None] | None = None
@@ -40,6 +41,8 @@ def _format_error(exc: Exception) -> RuntimeError:
             else ""
         )
         message = f"Rate limited.{retry}".strip()
+    elif isinstance(exc, NoInstanceError):
+        message = str(exc)  # checked locally: not an API error
     elif isinstance(exc, CTFdClientError):
         message = f"CTFd API error: {exc}"
     else:
@@ -362,7 +365,8 @@ async def start_container(challenge_id: int):
 @_ctfd_tool(
     "Status of your instance for a challenge: running, connection_info, "
     "remaining_seconds and expires_at (k8s: expires_at and extend_available). Says "
-    "so when your running instance belongs to another challenge." + READ_ONLY
+    "so when your running instance belongs to another challenge, or when the "
+    "challenge has no instance at all (has_instance=false)." + READ_ONLY
 )
 async def get_container_status(challenge_id: int):
     client = await _get_client()

@@ -14,6 +14,7 @@ from .errors import (
     AuthError,
     CTFdClientError,
     ForbiddenError,
+    NoInstanceError,
     NotFoundError,
     RateLimitError,
 )
@@ -424,18 +425,28 @@ class ContainerMixin:
         backend = self._backend_for_type(ctype)
         if backend:
             return backend
-        raise CTFdClientError(
-            f"Challenge {challenge_id} (type '{ctype or 'unknown'}') has no per-player "
-            "instance: only dynamic_docker (ctfd-whale), dynamic_check_docker "
-            "(ctfd-owl) and k8s challenges do."
+        name = details.get("name") or f"Challenge {challenge_id}"
+        raise NoInstanceError(
+            f"{name} (challenge {challenge_id}) has no per-player instance: it is a "
+            f"'{ctype or 'unknown'}' challenge, and only dynamic_docker (ctfd-whale), "
+            "dynamic_check_docker (ctfd-owl) and k8s challenges have one."
         )
 
     async def get_container_status(self, challenge_id: int) -> dict[str, Any]:
         """
         Whether your instance for a challenge is running, how to connect, and how
-        long it has left (remaining_seconds / expires_at).
+        long it has left (remaining_seconds / expires_at). A challenge without an
+        instance is reported with has_instance=false rather than as an error.
         """
-        backend = await self._instance_backend(challenge_id)
+        try:
+            backend = await self._instance_backend(challenge_id)
+        except NoInstanceError as exc:
+            return {
+                "challenge_id": challenge_id,
+                "has_instance": False,
+                "running": False,
+                "message": str(exc),
+            }
         return await self._status_with_backend(challenge_id, backend)
 
     async def _status_with_backend(
@@ -496,20 +507,23 @@ class ContainerMixin:
 
     async def _start_or_reuse(self, challenge_id: int) -> dict[str, Any]:
         """Reuse a running instance for this challenge, else start one; never stop one."""
+        backend = await self._instance_backend(challenge_id)  # NoInstanceError
         try:
-            status = await self.get_container_status(challenge_id)
+            status = await self._status_with_backend(challenge_id, backend)
         except CTFdClientError:
             status = None  # no status route (legacy plugin): try starting anyway
         if status and (status.get("running") or status.get("message")):
             # Running for this challenge, or for another one: leave it alone.
             return {**status, "started": False}
-        started = await self._start_container_unlocked(challenge_id)
+        started = await self._start_container_unlocked(challenge_id, backend)
         running = started.get("running")
         if running is None:  # legacy/k8s start results have no "running" flag
             running = bool(started.get("connection_info"))
         return {**started, "running": running, "started": True}
 
-    async def _start_container_unlocked(self, challenge_id: int) -> dict[str, Any]:
+    async def _start_container_unlocked(
+        self, challenge_id: int, backend: str | None = None
+    ) -> dict[str, Any]:
         """
         Start your instance for a challenge and return its status.
         - dynamic_docker -> ctfd-whale (current and original routes, then the
@@ -517,7 +531,7 @@ class ContainerMixin:
         - dynamic_check_docker -> ctfd-owl /plugins/ctfd-owl/container
         - k8s-backed -> /api/v1/k8s (form-based)
         """
-        backend = await self._instance_backend(challenge_id)
+        backend = backend or await self._instance_backend(challenge_id)
         if backend == "k8s":
             return await self.start_k8s_container(challenge_id)
         if backend == "ctfd-owl":
