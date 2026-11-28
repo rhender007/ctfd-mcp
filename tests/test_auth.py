@@ -1,5 +1,6 @@
 """Auth flows: token/session/password, CSRF, login redirects and check_auth."""
 
+import asyncio
 import json
 
 import httpx
@@ -468,3 +469,74 @@ def test_expired_session_reports_login_redirect(make_client):
             run(client.list_challenges())
     finally:
         run(client.aclose())
+
+
+# --- concurrent tool calls (Claude Code often runs tools in parallel) ---
+
+
+def _racing_login_transport(state: dict):
+    """
+    Password-login CTFd where every handler yields to the event loop, so
+    concurrent requests interleave. /api/v1/challenges answers with a login
+    redirect while state["expired"] was set when the request arrived.
+    """
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/login" and request.method == "GET":
+            await asyncio.sleep(0)
+            return httpx.Response(200, text='<input name="nonce" value="n1">')
+        if path == "/login" and request.method == "POST":
+            await asyncio.sleep(0)
+            state["logins"] += 1
+            state["expired"] = False
+            return httpx.Response(302, headers={"Location": "/challenges"})
+        if path == "/challenges":
+            return httpx.Response(200, text='<input name="nonce" value="n2">')
+        if path == "/api/v1/csrf_token":
+            return httpx.Response(
+                200, json={"success": True, "data": {"csrf_token": "c1"}}
+            )
+        if path == "/api/v1/challenges":
+            expired = state["expired"]
+            await asyncio.sleep(0)
+            if expired:
+                return httpx.Response(302, headers={"Location": "/login"})
+            return httpx.Response(200, json={"success": True, "data": []})
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+def test_parallel_first_calls_log_in_once(make_client):
+    state = {"logins": 0, "expired": False}
+    client = make_client(_racing_login_transport(state), config=PASSWORD_CONFIG)
+
+    async def three_calls():
+        return await asyncio.gather(*(client.list_challenges() for _ in range(3)))
+
+    try:
+        results = run(three_calls())
+    finally:
+        run(client.aclose())
+
+    assert results == [[], [], []]
+    assert state["logins"] == 1
+
+
+def test_parallel_expired_session_relogs_in_once(make_client):
+    state = {"logins": 0, "expired": False}
+    client = make_client(_racing_login_transport(state), config=PASSWORD_CONFIG)
+
+    async def scenario():
+        await client.list_challenges()  # initial login
+        state["expired"] = True  # the session expires mid-event
+        return await asyncio.gather(*(client.list_challenges() for _ in range(3)))
+
+    try:
+        results = run(scenario())
+    finally:
+        run(client.aclose())
+
+    assert results == [[], [], []]
+    assert state["logins"] == 2  # the initial login plus one re-login

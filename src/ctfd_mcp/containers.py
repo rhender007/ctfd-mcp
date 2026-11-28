@@ -174,6 +174,7 @@ class ContainerMixin:
         _retried: bool = False,
     ) -> httpx.Response:
         await self._ensure_login()
+        login_generation = self._login_generation
         # Refresh CSRF each time to align with per-page nonce used by some k8s deployers.
         await self._refresh_csrf_token()
         request_headers = self._k8s_headers()
@@ -198,7 +199,7 @@ class ContainerMixin:
                 self._raise_for_k8s_response(response, action=action)
             # refresh CSRF token and retry once (also re-login if credentials exist)
             if self._username and self._password:
-                await self._login()
+                await self._login(seen_generation=login_generation)
             else:
                 await self._refresh_csrf_token()
             if files_with_nonce is not None and self._csrf_token:

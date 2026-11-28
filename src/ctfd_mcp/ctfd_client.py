@@ -74,6 +74,10 @@ class CTFdClient(ContainerMixin):
         self._username = config.username
         self._password = config.password
         self._has_logged_in = False
+        # MCP clients run tool calls in parallel; serialize username/password logins
+        # and count them so concurrent auth failures trigger one re-login, not many.
+        self._login_lock = asyncio.Lock()
+        self._login_generation = 0
         # Seconds to wait before each GET retry (see _send).
         self._get_retry_delays: tuple[float, ...] = (0.5, 1.5)
 
@@ -108,7 +112,24 @@ class CTFdClient(ContainerMixin):
                 return m.group(1)
         return ""
 
-    async def _login(self) -> None:
+    async def _login(self, seen_generation: int | None = None) -> None:
+        """
+        Log in with username/password, one task at a time.
+
+        `seen_generation` is the login generation a caller saw before its request
+        failed with an auth error. If another task has logged in since, the new
+        session is already in place and this call does nothing.
+        """
+        async with self._login_lock:
+            if (
+                seen_generation is not None
+                and seen_generation != self._login_generation
+            ):
+                return
+            await self._login_unlocked()
+
+    async def _login_unlocked(self) -> None:
+        """Perform the login. Callers must hold `_login_lock`."""
         if not (self._username and self._password):
             return
         try:
@@ -143,6 +164,7 @@ class CTFdClient(ContainerMixin):
                 self._csrf_token = nonce
             await self._refresh_csrf_token()
             self._has_logged_in = True
+            self._login_generation += 1
         except AuthError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -160,7 +182,9 @@ class CTFdClient(ContainerMixin):
             and self._password
             and not self._has_logged_in
         ):
-            await self._login()
+            async with self._login_lock:
+                if not self._has_logged_in:  # another task may have logged in meanwhile
+                    await self._login_unlocked()
 
     async def _ensure_csrf_token(self) -> None:
         """Refresh CSRF token if missing."""
@@ -483,6 +507,7 @@ class CTFdClient(ContainerMixin):
     ) -> dict[str, Any]:
         # Lazy login if we only have username/password and no session/token.
         await self._ensure_login()
+        login_generation = self._login_generation
 
         method_upper = method.upper()
         if method_upper in {"POST", "PUT", "PATCH", "DELETE"} and self._csrf_required():
@@ -539,7 +564,7 @@ class CTFdClient(ContainerMixin):
             # For username/password flows, re-login and retry once to avoid infinite recursion.
             if _retried:
                 raise AuthError("Unauthorized after re-login. Check credentials.")
-            await self._login()
+            await self._login(seen_generation=login_generation)
             return await self._request(
                 method,
                 path,

@@ -137,6 +137,7 @@ CTFd sends expired sessions and rejected logins to `/login` with a redirect. `ch
 - 401/403 -> auth failed, check token or session cookie. When CTFd says the token has expired, the error says so and points to Settings > Access Tokens. When CTFd explains the refusal (for example, a locked challenge), its message is appended as `CTFd said: ...`.
 - Redirect to `/login` -> the session expired or the credentials were rejected. With `CTFD_USERNAME`/`CTFD_PASSWORD` the client logs in again and retries once; otherwise it reports an auth error naming the login redirect instead of returning the login page's HTML.
 - Wrong username or password -> reported at login ("CTFd rejected the username or password") rather than as a later, unrelated error.
+- Parallel tool calls share one login: with `CTFD_USERNAME`/`CTFD_PASSWORD`, concurrent first calls log in once, and concurrent calls that hit an expired session re-login once.
 - Unsure whether credentials are the problem? Run `check_auth()` (see [Checking your credentials](#checking-your-credentials)).
 - 404 -> not found (or dynamic container API missing).
 - 429 -> rate limited (Retry-After and CTFd's message if present). For `submit_flag`, 403/429 refusals are results, not errors (see [Flag submission results](#flag-submission-results)).
