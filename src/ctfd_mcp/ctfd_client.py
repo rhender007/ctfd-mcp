@@ -354,6 +354,36 @@ class CTFdClient(ContainerMixin):
             ]
         return result
 
+    async def get_notifications(
+        self, since_id: int | None = None, limit: int | None = 20
+    ) -> dict[str, Any]:
+        """
+        Get organizer announcements, newest first.
+
+        CTFd returns them unsorted and unpaginated; `since_id` keeps only newer
+        ones. `latest_id` is the cursor to pass as `since_id` next time (it stays
+        at `since_id` when nothing is new).
+        """
+        params = {"since_id": since_id} if since_id is not None else None
+        payload = await self._request("GET", "/api/v1/notifications", params=params)
+        items = [n for n in payload.get("data") or [] if isinstance(n, dict)]
+        items.sort(key=lambda n: n.get("id") or 0, reverse=True)
+        ids = [n["id"] for n in items if isinstance(n.get("id"), int)]
+        shown = items[:limit] if limit is not None and limit > 0 else items
+        return {
+            "total": len(items),
+            "latest_id": max(ids) if ids else since_id,
+            "notifications": [
+                {
+                    "id": n.get("id"),
+                    "title": n.get("title"),
+                    "content": n.get("content"),
+                    "date": n.get("date"),
+                }
+                for n in shown
+            ],
+        }
+
     async def _get_me(self) -> dict[str, Any]:
         payload = await self._request("GET", "/api/v1/users/me")
         data = payload.get("data")

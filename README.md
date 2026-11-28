@@ -84,6 +84,8 @@ CTFD_TOKEN = "your_user_token"
 - `scoreboard(limit?, neighbors?)` — standings (`pos`, `name`, `score`, `account_id`, `account_type`, plus `bracket` and team `members` when present). Returns the top `limit` entries (default 10; `0` or `null` for all), `total` (the full number of ranked accounts) and your own position (see [Your position on the scoreboard](#your-position-on-the-scoreboard)).
 - `my_progress()` — your `user` (id, name, score, place), your `team` in team mode, and your solves (`challenge_id`, `name`, `category`, `value`, `date`) with `solve_count` and `solves_by_category`. `solves_scope` says whether the solves are the user's or the team's.
 
+- `notifications(since_id?, limit?)` — organizer announcements (challenge fixes, flag-format changes, free hints), newest first: `id`, `title`, `content`, `date`. Returns up to `limit` (default 20; `0` or `null` for all), `total`, and `latest_id`: pass it as `since_id` next time to get only new announcements (it stays at `since_id` when nothing is new).
+
 Attachments are returned as absolute URLs in `files`; the client/host can fetch them directly.
 
 To see what is left to solve, combine `my_progress()` with `list_challenges(only_unsolved=true)`.

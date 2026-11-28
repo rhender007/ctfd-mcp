@@ -155,6 +155,16 @@ async def my_progress():
     return await client.get_progress()
 
 
+@_ctfd_tool(
+    "Get organizer announcements (challenge fixes, flag-format changes, free hints), "
+    "newest first, up to `limit` (default 20; 0 or null for all). Pass the returned "
+    "`latest_id` as `since_id` next time to get only new ones."
+)
+async def notifications(since_id: int | None = None, limit: int | None = 20):
+    client = await _get_client()
+    return await client.get_notifications(since_id=since_id, limit=limit)
+
+
 @_ctfd_tool("Unified start: detects plugin (whale/ctfd-owl/k8s) and starts container.")
 async def start_container(challenge_id: int):
     client = await _get_client()
