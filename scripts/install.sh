@@ -7,10 +7,12 @@
 #
 # - Removes an old `uv tool` install of ctfd-mcp, if any.
 # - Reinstalls cleanly with pipx (uninstall + install, so no stale dependencies).
+# - Makes sure you are logged in: credentials live in ~/.ctfd-mcp/ (see
+#   `ctfd-mcp login`). If you are not logged in yet, they are imported from the
+#   CTFD_URL / CTFD_TOKEN variables ctfd-mcp used to read, or asked for.
 # - Adds a `ctfd` MCP server to each agent that is installed. Config files are
-#   backed up first (<file>.bak-<timestamp>). Credentials are never written into
-#   agent configs: agents read CTFD_URL / CTFD_TOKEN / ... from your environment
-#   (or this checkout's .env).
+#   backed up first (<file>.bak-<timestamp>). Agent configs only hold the
+#   command: no credentials, no environment variables.
 #
 # Settings: PYTHON (default: python3.13, else the first of python3.14 / python3
 # that is 3.13 or newer).
@@ -19,9 +21,6 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="${PYTHON:-}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-CTFD_VARS=(CTFD_URL CTFD_TOKEN CTFD_SESSION CTFD_CSRF_TOKEN CTFD_USERNAME CTFD_PASSWORD
-           CTFD_USER_AGENT CTFD_TIMEOUT CTFD_CONNECT_TIMEOUT CTFD_READ_TIMEOUT
-           CTFD_DOWNLOAD_DIR CTFD_EVENT_NAME CTFD_EVENT_ID CTFD_MAX_DOWNLOAD_MB)
 
 say() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -81,7 +80,21 @@ print(f"    editable: runs from {src} (Python {sys.version.split()[0]})")
 print(f"    serves {len(tools)} tools")
 PY
 
-# --- 4. add to agents ---------------------------------------------------------------------
+# --- 4. log in ----------------------------------------------------------------------------
+say "Credentials (~/.ctfd-mcp/)"
+if "$CMD" status >/dev/null 2>&1; then
+    note "already logged in: $("$CMD" status 2>/dev/null | "$PYTHON" -c 'import json,sys; d=json.load(sys.stdin); print(d.get("ctfd_url"), "as", (d.get("user") or {}).get("name"))')"
+elif [ -n "${CTFD_URL:-}" ]; then
+    note "importing CTFD_URL and its credentials from your environment"
+    "$CMD" login --from-env || note "import failed; run: ctfd-mcp login"
+elif [ -t 0 ]; then
+    note "not logged in yet"
+    "$CMD" login || note "login failed; run it again later: ctfd-mcp login"
+else
+    note "not logged in yet: run  ctfd-mcp login"
+fi
+
+# --- 5. add to agents ---------------------------------------------------------------------
 say "Adding the ctfd server to your agents"
 added=()
 
@@ -96,14 +109,14 @@ if command -v claude >/dev/null; then
     added+=("Claude Code (user scope)")
 fi
 
-# Codex: ~/.codex/config.toml, with env_vars so Codex passes the CTFD_* variables through.
+# Codex: ~/.codex/config.toml.
 if command -v codex >/dev/null || [ -d "$HOME/.codex" ]; then
     mkdir -p "$HOME/.codex"
     backup "$HOME/.codex/config.toml"
-    "$PYTHON" - "$HOME/.codex/config.toml" "$CMD" "${CTFD_VARS[@]}" <<'PY'
+    "$PYTHON" - "$HOME/.codex/config.toml" "$CMD" <<'PY'
 import re, sys
 from pathlib import Path
-path, cmd, names = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
+path, cmd = Path(sys.argv[1]), sys.argv[2]
 lines = path.read_text().splitlines() if path.exists() else []
 out, skipping = [], False
 for line in lines:
@@ -114,8 +127,7 @@ for line in lines:
         out.append(line)
 while out and not out[-1].strip():
     out.pop()
-block = ["", "[mcp_servers.ctfd]", f'command = "{cmd}"', "env_vars = ["]
-block += [f'  "{n}",' for n in names] + ["]"]
+block = ["", "[mcp_servers.ctfd]", f'command = "{cmd}"']
 path.write_text("\n".join(out + block) + "\n")
 PY
     added+=("Codex (~/.codex/config.toml)")
@@ -136,23 +148,16 @@ path.write_text(json.dumps(data, indent=2) + "\n")
 PY
 }
 
-# Gemini CLI: map the variables that are set now as "$VAR" (Gemini expands them at
-# start-up), so the values never land in the file. Re-run after adding new CTFD_* variables.
+# Gemini CLI: ~/.gemini/settings.json.
 if command -v gemini >/dev/null || [ -d "$HOME/.gemini" ]; then
     mkdir -p "$HOME/.gemini"
     backup "$HOME/.gemini/settings.json"
-    env_json="$("$PYTHON" - "${CTFD_VARS[@]}" <<'PY'
-import json, os, sys
-names = [n for n in sys.argv[1:] if os.environ.get(n)] or ["CTFD_URL", "CTFD_TOKEN"]
-print(json.dumps({n: f"${n}" for n in names}))
-PY
-)"
-    if json_upsert "$HOME/.gemini/settings.json" "{\"command\": \"$CMD\", \"args\": [], \"env\": $env_json}"; then
-        added+=("Gemini CLI (~/.gemini/settings.json: $(printf '%s' "$env_json" | tr -d '{}"' | sed 's/: \$[A-Z_]*//g'))")
+    if json_upsert "$HOME/.gemini/settings.json" "{\"command\": \"$CMD\", \"args\": []}"; then
+        added+=("Gemini CLI (~/.gemini/settings.json)")
     fi
 fi
 
-# Cursor: inherits your environment.
+# Cursor: ~/.cursor/mcp.json.
 if command -v cursor-agent >/dev/null || command -v cursor >/dev/null || [ -d "$HOME/.cursor" ]; then
     mkdir -p "$HOME/.cursor"
     backup "$HOME/.cursor/mcp.json"
@@ -165,17 +170,6 @@ if [ ${#added[@]} -eq 0 ]; then
     note "no agents found (looked for Claude Code, Codex, Gemini CLI, Cursor)"
 else
     for a in "${added[@]}"; do note "added: $a"; done
-fi
-
-# --- 5. credentials -------------------------------------------------------------------------
-say "Credentials"
-if [ -n "${CTFD_URL:-}" ]; then
-    note "CTFD_URL is set in this shell; agents started from it inherit it"
-elif [ -f "$REPO/.env" ]; then
-    note "using $REPO/.env"
-else
-    note "CTFD_URL is not set and there is no $REPO/.env"
-    note "export CTFD_URL and CTFD_TOKEN in ~/.zshrc / ~/.bashrc, or copy .env.example to .env"
 fi
 
 say "Done. Restart your agents (Claude Code: /mcp, reconnect ctfd), then ask one to run check_auth."

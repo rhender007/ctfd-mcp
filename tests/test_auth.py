@@ -371,7 +371,7 @@ def test_check_auth_wrong_url_reports_error(make_client, response):
         run(client.aclose())
 
     assert result["status"] == "error"
-    assert "CTFD_URL" in result["message"]
+    assert "CTFd URL" in result["message"]
 
 
 def _login_handler(calls: list, login_ok: bool, api_responses: list[httpx.Response]):

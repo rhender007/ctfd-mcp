@@ -246,11 +246,11 @@ def test_oversized_attachment_is_skipped(make_downloader, tmp_path):
     result = _download(make_downloader(fake, max_download_mb=0.00001), challenge_id=1)
 
     assert result["files"][0]["status"] == "skipped"
-    assert "CTFD_MAX_DOWNLOAD_MB" in result["files"][0]["error"]
+    assert "max_download_mb" in result["files"][0]["error"]
     files_dir = tmp_path / "MCP Test CTF" / "Web" / "Warm Up" / "files"
     assert list(files_dir.iterdir()) == []  # no partial file left
     md = (files_dir.parent / "problem.md").read_text()
-    assert "- notes.txt — not downloaded: larger than CTFD_MAX_DOWNLOAD_MB" in md
+    assert "- notes.txt — not downloaded: larger than the max_download_mb setting" in md
 
 
 def test_unsafe_names_stay_inside_the_event_folder(make_downloader, tmp_path):

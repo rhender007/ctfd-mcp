@@ -134,7 +134,7 @@ def test_403_with_a_reason_is_forbidden_not_bad_credentials(make_client):
         run(client.aclose())
 
     assert str(exc.value) == "CTFd refused the request: MCP Test CTF has ended"
-    assert "CTFD_TOKEN" not in str(exc.value)
+    assert "token" not in str(exc.value)
     assert isinstance(exc.value, AuthError)  # existing AuthError handling still applies
 
 
@@ -151,7 +151,7 @@ def test_generic_403_stays_an_auth_error_without_boilerplate(make_client):
         run(client.aclose())
 
     assert not isinstance(exc.value, ForbiddenError)
-    assert str(exc.value) == "Unauthorized. Check CTFD_TOKEN permissions or value."
+    assert str(exc.value) == "Unauthorized. Check the saved token (`ctfd-mcp login`)."
 
 
 def test_401_keeps_ctfds_reason(make_client):

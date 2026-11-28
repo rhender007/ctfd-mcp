@@ -13,7 +13,6 @@ dependencies = [
     "anyio>=4.4",
     "httpx>=0.28.1",
     "mcp>=1.23.3,<2",  # the server uses the 1.x API (FastMCP); mcp 2.x renamed it
-    "python-dotenv>=1.2.1",
 ]
 
 [project.urls]

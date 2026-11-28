@@ -130,15 +130,15 @@ def _raise_for_status(response: httpx.Response) -> None:
     if _redirected_to_login(response):
         raise AuthError(
             "CTFd redirected to its login page (/login): the session has expired "
-            "or the credentials were rejected. Refresh CTFD_SESSION or CTFD_TOKEN."
+            "or the credentials were rejected. Log in again with `ctfd-mcp login`."
         )
     if response.status_code in (401, 403):
         if "expired" in (response.text or "").lower():
             # CTFd: abort(401, "Your access token has expired")
             raise AuthError(
                 "CTFd reports the credentials have expired. Generate a new "
-                "token in CTFd under Settings > Access Tokens (or refresh "
-                "CTFD_SESSION)."
+                "token in CTFd under Settings > Access Tokens and save it with "
+                "`ctfd-mcp login`."
             )
         message = _json_message(response)
         if response.status_code == 403 and message:
@@ -146,7 +146,7 @@ def _raise_for_status(response: httpx.Response) -> None:
             # CTFd understood who we are and refused anyway.
             raise ForbiddenError(f"CTFd refused the request: {message}")
         raise AuthError(
-            "Unauthorized. Check CTFD_TOKEN permissions or value." + _said(message)
+            "Unauthorized. Check the saved token (`ctfd-mcp login`)." + _said(message)
         )
     if response.status_code == 404:
         raise NotFoundError("Resource not found." + _said(_json_message(response)))

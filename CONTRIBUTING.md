@@ -27,7 +27,7 @@ uv run ruff check --fix .
 uv run pytest
 ```
 
-All tests are offline: CTFd responses are mocked with `httpx.MockTransport`, so no `CTFD_URL` or credentials are needed. New tools should get tests in the same style, covering success, auth failures and error mapping in `ctfd_mcp.server`.
+All tests are offline: CTFd responses are mocked with `httpx.MockTransport`, so no CTFd or saved credentials are needed. Tests that touch `~/.ctfd-mcp/` point `HOME` at a temporary folder. New tools should get tests in the same style, covering success, auth failures and error mapping in `ctfd_mcp.server`.
 
 Tests are grouped by area:
 
@@ -46,7 +46,8 @@ Tests are grouped by area:
 | `tests/test_instances.py` | instance status, start, extend and stop for each plugin, `get_active_instances` |
 | `tests/test_http.py` | error mapping, trimmed error bodies, GET retries |
 | `tests/test_server.py` | MCP tool wrappers, error formatting, the challenge resource, read-only / side-effect wording in tool descriptions |
-| `tests/test_config.py` | environment/config loading |
+| `tests/test_config.py` | credentials and settings in `~/.ctfd-mcp/` (permissions, validation, env vars ignored) |
+| `tests/test_cli.py` | `ctfd-mcp login` / `logout` / `status` / `config`, and the server picking up a new login |
 
 ## Code layout
 
@@ -58,7 +59,8 @@ Tests are grouped by area:
 | `ctfd_mcp/downloads.py` | `download_challenge` and the problem.md / README.md rendering, mixed into `CTFdClient` |
 | `ctfd_mcp/responses.py` | reading and classifying CTFd responses (`_raise_for_status`, ...) |
 | `ctfd_mcp/errors.py` | exceptions |
-| `ctfd_mcp/config.py` | environment/config loading |
+| `ctfd_mcp/config.py` | credentials and settings in `~/.ctfd-mcp/` |
+| `ctfd_mcp/cli.py` | the `ctfd-mcp` command: runs the server, `login`, `logout`, `status`, `config` |
 
 ## Pre-commit
 

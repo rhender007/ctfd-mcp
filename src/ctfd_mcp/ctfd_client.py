@@ -192,7 +192,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
                 # nonce was rejected, and the session is not logged in.
                 raise AuthError(
                     "Login failed: CTFd refused the login form (HTTP 403), usually "
-                    "because its CSRF nonce was rejected. Check CTFD_URL, then retry."
+                    "because its CSRF nonce was rejected. Check the CTFd URL, then retry."
                 )
             if resp.status_code not in (200, 302, 303):
                 raise AuthError(
@@ -203,7 +203,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
                 # password by re-rendering the login form with HTTP 200.
                 raise AuthError(
                     "Login failed: CTFd rejected the username or password "
-                    "(check CTFD_USERNAME / CTFD_PASSWORD)."
+                    "(run `ctfd-mcp login --username` again)."
                 )
             if nonce:
                 self._csrf_token = nonce
@@ -811,7 +811,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
         Verify the configured credentials still work by calling /api/v1/users/me.
 
         Returns a status instead of raising, so callers can tell bad credentials
-        ("auth_failed") from an unreachable host ("unreachable") or a CTFD_URL
+        ("auth_failed") from an unreachable host ("unreachable") or a CTFd URL
         that does not answer like CTFd ("error"). Never includes the secret.
         """
         result: dict[str, Any] = {
@@ -832,7 +832,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
             return {
                 **result,
                 "status": "error",
-                "message": f"{exc} Check that CTFD_URL points at the CTFd instance.",
+                "message": f"{exc} Check that the saved CTFd URL points at the CTFd instance (`ctfd-mcp login`).",
             }
 
         me = payload.get("data") or {}
@@ -840,7 +840,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
             return {
                 **result,
                 "status": "error",
-                "message": "CTFd answered without a user record. Check CTFD_URL.",
+                "message": "CTFd answered without a user record. Check the saved CTFd URL.",
             }
         ok = {
             **result,
@@ -1012,7 +1012,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
         if 300 <= response.status_code < 400 and not redirected_to_login:
             raise AuthError(
                 f"Unexpected redirect ({response.status_code}) to {response.headers.get('Location')}. "
-                "Check token and CTFD_URL."
+                "Check the saved token and CTFd URL (`ctfd-mcp login`)."
             )
         _raise_for_status(response)
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import functools
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -8,7 +9,7 @@ from typing import Any
 import anyio
 from mcp.server.fastmcp import FastMCP
 
-from .config import ConfigError, load_config
+from .config import ConfigError, load_config, store_stamp
 from .ctfd_client import (
     AuthError,
     CTFdClient,
@@ -19,6 +20,8 @@ from .ctfd_client import (
 )
 
 _client: CTFdClient | None = None
+_client_stamp: tuple[int | None, int | None] | None = None
+_client_lock = asyncio.Lock()
 
 
 def _format_error(exc: Exception) -> RuntimeError:
@@ -66,11 +69,23 @@ mcp = FastMCP("ctfd-mcp", lifespan=_lifespan)
 
 
 async def _get_client() -> CTFdClient:
-    global _client
-    if _client is None:
+    """
+    The client for the saved credentials. A new `ctfd-mcp login` (another event,
+    a fresh token) or `ctfd-mcp config` change is picked up on the next call.
+    """
+    global _client, _client_stamp
+    if _client is not None and store_stamp() == _client_stamp:
+        return _client
+    async with _client_lock:
+        stamp = store_stamp()
+        if _client is not None and stamp == _client_stamp:
+            return _client
+        if _client is not None:
+            await _close_client()
         config = load_config()
         _client = CTFdClient(config)
-    return _client
+        _client_stamp = stamp
+        return _client
 
 
 # Appended to the description of every tool that changes nothing.
@@ -310,7 +325,7 @@ async def download_all_challenges(start_instance: bool = True):
 
 @_ctfd_tool(
     "Download a challenge, by challenge_id or by exact name (case-insensitive), into "
-    "<CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/: problem.md (event name and "
+    "<download_dir>/<Event>/<Category>/<Challenge>/: problem.md (event name and "
     "ID, metadata, prompt, connection, attachment links with SHA-256, hints, how to "
     "submit) plus files/ with the attachments, and refresh the event's README.md "
     "index. Re-running refreshes problem.md and keeps unchanged files; a changed "
@@ -318,7 +333,7 @@ async def download_all_challenges(start_instance: bool = True):
     "challenge's per-player instance (reusing one already running for it, never "
     "stopping one for another challenge) and puts the connection details in "
     "problem.md; pass start_instance=false to skip. Returns the local paths."
-    " Writes only inside CTFD_DOWNLOAD_DIR; never submits flags or stops instances."
+    " Writes only inside the download folder (download_dir setting, $HOME/GitHub by default); never submits flags or stops instances."
 )
 async def download_challenge(
     challenge_id: int | None = None,

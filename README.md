@@ -34,40 +34,51 @@ The install is editable: it runs the code in this checkout, so `git pull` and a 
 
 If you installed it with `uv tool` before, remove that first: `uv tool uninstall ctfd-mcp`. Both put the `ctfd-mcp` command in `~/.local/bin`, so agent configs keep working after the switch.
 
-## Configure credentials
+## Log in
 
-`ctfd-mcp` reads environment variables, or a `.env` file. `CTFD_URL` plus one way to log in is required:
+Credentials live in `~/.ctfd-mcp/`, the way the rangesio and metactf toolkits keep theirs (`~/.rangesio-mcp/`, `~/.metactf-mcp/`). Save them once with `ctfd-mcp login`: the token is asked for privately, so it never passes through an agent, and it is checked against CTFd before it is saved.
 
-| Variable | Purpose |
+```bash
+ctfd-mcp login     # asks for the CTFd URL and an API token (CTFd: Settings > Access Tokens)
+ctfd-mcp status    # checks them: the logged-in user, and when the token expires
+```
+
+| Command | What it does |
 |---|---|
-| `CTFD_URL` | The CTFd instance, e.g. `https://ctf.example.com` (required) |
-| `CTFD_TOKEN` | A user API token, from CTFd's Settings > Access Tokens (not an admin token) |
-| `CTFD_SESSION` | The `session` cookie from a browser login, if the event disables tokens |
-| `CTFD_USERNAME` / `CTFD_PASSWORD` | Log in with a username and password instead |
-| `CTFD_CSRF_TOKEN` | Only if the event's ctfd-owl setup requires one |
-| `CTFD_DOWNLOAD_DIR` | Where `download_challenge` writes; each event gets a folder in it (default `$HOME/GitHub`) |
-| `CTFD_EVENT_NAME` / `CTFD_EVENT_ID` | Override the event name and ID used for downloads |
-| `CTFD_MAX_DOWNLOAD_MB` | Skip attachments larger than this (default 500) |
-| `CTFD_USER_AGENT`, `CTFD_TIMEOUT`, `CTFD_CONNECT_TIMEOUT`, `CTFD_READ_TIMEOUT` | HTTP tuning (see [Testing](#testing) for the timeout defaults) |
+| `ctfd-mcp login [--url URL]` | Save an API token (the default) |
+| `ctfd-mcp login --session` | Save the `session` cookie from a browser login, for events without tokens |
+| `ctfd-mcp login --username NAME` | Log in with your password once and save the resulting session; the password is never stored |
+| `ctfd-mcp login --from-env` | Import `CTFD_URL` with `CTFD_TOKEN`, `CTFD_SESSION` or `CTFD_USERNAME` + `CTFD_PASSWORD`, plus the old `CTFD_*` settings, from your environment (one-time migration) |
+| `ctfd-mcp login ... --stdin` | Read the token, cookie or password from stdin instead of prompting, e.g. from a password manager |
+| `ctfd-mcp status` | Check the saved credentials against CTFd |
+| `ctfd-mcp logout` | Delete them |
 
-There are two places to put them:
+- `~/.ctfd-mcp/credentials.json` holds the URL and the token or session cookie. The file and its folder are readable only by you (`600` / `700`), and it is written atomically.
+- One CTFd at a time: logging in to another event replaces the previous one. Running servers pick up a new login (or a settings change) on their next tool call, so there is no need to restart your agents.
+- Environment variables (`CTFD_URL`, `CTFD_TOKEN`, ...) and `.env` files are no longer read. After `ctfd-mcp login --from-env`, remove the `export CTFD_...` lines from your shell profile.
+- A session from `--session` or `--username` eventually expires; `check_auth` then reports `auth_failed`, and `ctfd-mcp login` saves a fresh one.
 
-- **Your shell profile** (`~/.zshrc`, `~/.bashrc`). Agents started from that shell inherit them:
+### Settings
 
-  ```bash
-  export CTFD_URL="https://ctf.example.com"
-  export CTFD_TOKEN="ctfd_..."
-  # optional: download challenges next to your other CTF workspaces
-  export CTFD_DOWNLOAD_DIR="/mnt/c/Users/<you>/Documents/GitHub"
-  ```
+Optional settings live in `~/.ctfd-mcp/config.json`. Change them with `ctfd-mcp config`:
 
-- **A `.env` file in this checkout** (gitignored; start from `.env.example`). With the editable install, `ctfd-mcp` finds it from its own source folder, whichever directory the agent starts it in. Use this for agents that do not read your shell profile, such as Windows agents that start it through `wsl.exe --exec`. Variables already set in the environment win over `.env`.
+```bash
+ctfd-mcp config                                                    # show them
+ctfd-mcp config download_dir /mnt/c/Users/<you>/Documents/GitHub   # set one
+ctfd-mcp config --unset download_dir                               # back to the default
+```
 
-To switch events, change `CTFD_URL` and the credentials, then restart the agent (in Claude Code, reconnect `ctfd` in `/mcp`).
+| Setting | Default | Purpose |
+|---|---|---|
+| `download_dir` | `$HOME/GitHub` | Where downloads go; each event gets a folder in it |
+| `event_name` / `event_id` | page title / from the URL | Event name and ID used for downloads |
+| `max_download_mb` | `500` | Attachments larger than this are skipped and reported |
+| `timeout` / `connect_timeout` / `read_timeout` | `20` / `10` / `15` | HTTP timeouts in seconds |
+| `user_agent` | `ctfd-mcp/0.2 ...` | HTTP User-Agent |
 
 ## Add it to your agents
 
-`scripts/install.sh` does this for every agent it finds; the entries below are what it writes. Every agent starts `~/.local/bin/ctfd-mcp` over stdio. The examples use the `/home/kali` home directory; use your own. Restart the agent after changing its config.
+`scripts/install.sh` does this for every agent it finds; the entries below are what it writes. Each agent starts `~/.local/bin/ctfd-mcp` over stdio, and its config holds only that command: no credentials, no environment variables, since the server reads `~/.ctfd-mcp/`. The examples use the `/home/kali` home directory; use your own. Restart the agent after changing its config.
 
 ### Claude Code
 
@@ -75,46 +86,25 @@ To switch events, change `CTFD_URL` and the credentials, then restart the agent 
 claude mcp add --scope user ctfd -- /home/kali/.local/bin/ctfd-mcp
 ```
 
-`--scope user` makes it available in every project (it is saved in `~/.claude.json`); `claude mcp list` shows it. Credentials come from the environment Claude Code was started in, or `.env`.
+`--scope user` makes it available in every project (it is saved in `~/.claude.json`); `claude mcp list` shows it.
 
 ### Codex
 
-`~/.codex/config.toml`. Codex only passes the variables listed in `env_vars` through to the server:
+`~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.ctfd]
 command = "/home/kali/.local/bin/ctfd-mcp"
-env_vars = [
-  "CTFD_URL",
-  "CTFD_TOKEN",
-  "CTFD_SESSION",
-  "CTFD_CSRF_TOKEN",
-  "CTFD_USERNAME",
-  "CTFD_PASSWORD",
-  "CTFD_USER_AGENT",
-  "CTFD_TIMEOUT",
-  "CTFD_CONNECT_TIMEOUT",
-  "CTFD_READ_TIMEOUT",
-  "CTFD_DOWNLOAD_DIR",
-  "CTFD_EVENT_NAME",
-  "CTFD_EVENT_ID",
-  "CTFD_MAX_DOWNLOAD_MB",
-]
 ```
 
 ### Gemini CLI
 
-`~/.gemini/settings.json`, under `mcpServers`. Gemini expands `$VARIABLE` from its own environment; add any other variable the same way:
+`~/.gemini/settings.json`, under `mcpServers`:
 
 ```json
 "ctfd": {
   "command": "/home/kali/.local/bin/ctfd-mcp",
-  "args": [],
-  "env": {
-    "CTFD_URL": "$CTFD_URL",
-    "CTFD_TOKEN": "$CTFD_TOKEN",
-    "CTFD_DOWNLOAD_DIR": "$CTFD_DOWNLOAD_DIR"
-  }
+  "args": []
 }
 ```
 
@@ -151,11 +141,11 @@ command = "C:\\Windows\\System32\\wsl.exe"
 args = ["--distribution", "kali-linux", "--user", "kali", "--cd", "/home/kali", "--exec", "/home/kali/.local/bin/ctfd-mcp"]
 ```
 
-`wsl.exe --exec` starts the program without a shell, so `~/.zshrc` and `~/.bashrc` are not read: put the credentials in the checkout's `.env`.
+They run as your Linux user, so they share the `~/.ctfd-mcp/` you log in to on the Linux side: nothing else to set up on Windows.
 
 ### Check that it works
 
-Ask the agent to run `check_auth`. It should report `status: ok` with your username (and, with a token, when the token expires). If it reports `config_error`, the agent did not get `CTFD_URL`: see [Configure credentials](#configure-credentials).
+Run `ctfd-mcp status` in a terminal, or ask an agent to run `check_auth`. Both should report `status: ok` with your username (and, with a token, when the token expires). `config_error` means you are not logged in yet: run `ctfd-mcp login`.
 
 ## Updating and checking your install
 
@@ -225,9 +215,9 @@ To see what is left to solve, combine `my_progress()` with `get_challenge_list(o
 `download_challenge` builds the same workspace layout as the rangesio downloader, from what CTFd exposes:
 
 ```
-<CTFD_DOWNLOAD_DIR>/<Event>/README.md                  index of downloaded challenges, by category
-<CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/problem.md
-<CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/files/<attachments>
+<download_dir>/<Event>/README.md                  index of downloaded challenges, by category
+<download_dir>/<Event>/<Category>/<Challenge>/problem.md
+<download_dir>/<Event>/<Category>/<Challenge>/files/<attachments>
 ```
 
 - `problem.md` has YAML front matter (`event`, `event_id`, `category`, `challenge`, `challenge_id`, `points`, `solved`, ...), a Metadata table, and one `## Q1.` section with the challenge's own Metadata (event name, ID and URL, points, solves, attempts, type, tags, author, challenge URL), the prompt between `<!-- ctfd-challenge:start -->` / `<!-- ctfd-challenge:end -->`, connection info, attachments (local link, size, SHA-256), hints (unlocked ones with their content, locked ones with their cost) and how to submit. ctf-writeup reads it as question 1.
@@ -240,14 +230,7 @@ To see what is left to solve, combine `my_progress()` with `get_challenge_list(o
 
 To keep up as an event releases challenges, `get_new_challenges` lists what you have not downloaded yet, flagging what is `new` since your last download and what is `newly_unlocked`; it writes nothing. `fetch_new_challenges` downloads all of them (`download_all_challenges` also refreshes the ones you already have), starting instances for the unsolved ones (plugins usually allow one at a time, so the rest record why theirs did not start). Downloads run one at a time, even when an agent calls several in parallel.
 
-CTFd has no event ID and keeps its name in an admin-only setting, so the event name is read from the site's page title, after logging in, and the ID is derived from `CTFD_URL` (`ctf.example.com`). Settings:
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `CTFD_DOWNLOAD_DIR` | `$HOME/GitHub` | Workspace root; each event gets a folder in it, so challenges land in `$HOME/GitHub/<Event>/...` |
-| `CTFD_EVENT_NAME` | page title | Event name (and folder name) |
-| `CTFD_EVENT_ID` | from `CTFD_URL` | Event ID, for example a CTFtime ID |
-| `CTFD_MAX_DOWNLOAD_MB` | `500` | Larger attachments are skipped and reported |
+CTFd has no event ID and keeps its name in an admin-only setting, so the event name is read from the site's page title, after logging in, and the ID is derived from the CTFd URL (`ctf.example.com`). The `download_dir`, `event_name`, `event_id` and `max_download_mb` settings change where downloads go and how the event is named (see [Settings](#settings)); `download_dir` defaults to `$HOME/GitHub`, so challenges land in `$HOME/GitHub/<Event>/...`.
 
 ## Challenge instances
 
@@ -327,10 +310,10 @@ Call `check_auth()` before an event starts, or whenever other tools fail with au
 | `status` | Meaning | What to do |
 |---|---|---|
 | `ok` | Credentials work. `user` and `team_id` say who you are logged in as. | Nothing. |
-| `auth_failed` | CTFd rejected the credentials: invalid or expired token, expired session cookie, or wrong username/password. `message` says which when CTFd reports it (for example, an expired token). | Generate a new token in CTFd under Settings > Access Tokens, or refresh `CTFD_SESSION` / `CTFD_PASSWORD`. |
-| `unreachable` | No connection to `CTFD_URL` (DNS, refused connection, TLS error, timeout). | Check the URL, VPN and network. |
-| `error` | Something answered, but not like CTFd (an HTML page, a 404, or no user record). | Check that `CTFD_URL` points at the CTFd instance itself. |
-| `config_error` | Required env vars are missing or invalid. | Set `CTFD_URL` and one auth method (see [Configure credentials](#configure-credentials)). |
+| `auth_failed` | CTFd rejected the credentials: invalid or expired token, expired session cookie, or wrong username/password. `message` says which when CTFd reports it (for example, an expired token). | Generate a new token in CTFd under Settings > Access Tokens and save it with `ctfd-mcp login` (or log in again with `--session` / `--username`). |
+| `unreachable` | No connection to the CTFd URL (DNS, refused connection, TLS error, timeout). | Check the URL, VPN and network. |
+| `error` | Something answered, but not like CTFd (an HTML page, a 404, or no user record). | Check that the saved CTFd URL points at the CTFd instance itself (`ctfd-mcp login`). |
+| `config_error` | Not logged in, or `~/.ctfd-mcp/` holds something invalid. | Run `ctfd-mcp login` (see [Log in](#log-in)). |
 
 `auth_method` reports which credential was used (`password`, `token` or `session`), following the auth priority described below.
 
@@ -351,9 +334,8 @@ CTFd sends expired sessions and rejected logins to `/login` with a redirect. `ch
 
 - Missing env/config -> clear MCP error.
 - 401/403 -> auth failed, check token or session cookie. When CTFd says the token has expired, the error says so and points to Settings > Access Tokens. When CTFd gives a reason for a 403 (the CTF has ended, a challenge is locked), the error reads `Forbidden: CTFd refused the request: <reason>` instead, since the credentials themselves are fine. Flask's generic 401/403/404 texts are left out of messages.
-- Redirect to `/login` -> the session expired or the credentials were rejected. With `CTFD_USERNAME`/`CTFD_PASSWORD` the client logs in again and retries once; otherwise it reports an auth error naming the login redirect instead of returning the login page's HTML.
+- Redirect to `/login` -> the session expired or the credentials were rejected. It is reported as an auth error naming the login redirect, instead of returning the login page's HTML; run `ctfd-mcp login` again.
 - Wrong username or password -> reported at login ("CTFd rejected the username or password") rather than as a later, unrelated error. A 403 on the login form means CTFd rejected its CSRF nonce, and is reported as a login failure too.
-- Parallel tool calls share one login: with `CTFD_USERNAME`/`CTFD_PASSWORD`, concurrent first calls log in once, and concurrent calls that hit an expired session re-login once.
 - Unsure whether credentials are the problem? Run `check_auth()` (see [Checking your credentials](#checking-your-credentials)).
 - 404 -> not found (or dynamic container API missing).
 - 429 -> rate limited (Retry-After and CTFd's message if present). For `post_challenge_attempt`, 403/429 refusals are results, not errors (see [Flag submission results](#flag-submission-results)).
@@ -363,15 +345,14 @@ CTFd sends expired sessions and rejected logins to `/login` with a redirect. `ch
 
 CTFd instances often struggle in the first minutes of an event. Read-only requests (GET) are retried up to twice, after 0.5s and 1.5s, on HTTP 502/503/504 and on connection errors (DNS failure, refused or reset connection).
 
-- Timeouts are not retried: the request already waited the full timeout (`CTFD_TIMEOUT`, `CTFD_READ_TIMEOUT`).
+- Timeouts are not retried: the request already waited the full timeout (the `timeout` / `read_timeout` settings).
 - Requests that change state (`post_challenge_attempt`, starting/stopping instances) are never retried, so a retry cannot spend an attempt or start a second instance.
 
 ## Notes and troubleshooting
 
-- Instance tools need the event's instance plugin; see [Challenge instances](#challenge-instances). With a token, requests to plugin routes (`/plugins/...`) are sent as JSON, since CTFd only accepts token auth on JSON requests. Some owl setups still require a session cookie and a CSRF token; set `CTFD_SESSION` / `CTFD_CSRF_TOKEN` if needed.
-- If the server redirects you to `/login` (302) when using a token, switch to a browser session cookie: set `CTFD_SESSION` from the `session` cookie after logging in. `check_auth()` reports this case as `auth_failed` with the redirect target in `message`.
-- The client now supports logging in with `CTFD_USERNAME` and `CTFD_PASSWORD`; these fields take precedence over stale tokens/sessions.
-- Auth priority: username/password first, then token, then session cookie. Lower-priority credentials are ignored when a higher-priority option is present.
+- Instance tools need the event's instance plugin; see [Challenge instances](#challenge-instances). With a token, requests to plugin routes (`/plugins/...`) are sent as JSON, since CTFd only accepts token auth on JSON requests. Some owl setups only accept a browser session: log in with `ctfd-mcp login --session` (the CSRF token is fetched automatically).
+- If the server redirects you to `/login` (302) when using a token, switch to a browser session cookie: `ctfd-mcp login --session`, with the `session` cookie from logging in in a browser. `check_auth()` reports this case as `auth_failed` with the redirect target in `message`.
+- `ctfd-mcp login --username` logs in once with your password and saves the resulting session cookie (the password is not stored). When the session expires, run it again.
 - Organizers can hide the scoreboard (common during the final hour of an event). CTFd then answers `/api/v1/scoreboard` with 403, and `get_scoreboard_list` reports that scores may be hidden instead of a generic auth error. `place` in `my_progress` can be `null` for the same reason.
 - In team mode, `my_progress` reads `/api/v1/teams/me` and `/api/v1/teams/me/solves`, so the score, place and solves are the team's (what the scoreboard ranks). In user mode it reads `/api/v1/users/me/solves`.
 
@@ -385,7 +366,7 @@ If something breaks or you have questions, reach out:
 ## Testing
 
 - Run `uv run pytest`.
-- Timeouts are configurable via env: `CTFD_TIMEOUT` (total), `CTFD_CONNECT_TIMEOUT`, `CTFD_READ_TIMEOUT` (seconds). Defaults are 20s total / 10s connect / 15s read.
+- Timeouts are configurable with `ctfd-mcp config timeout|connect_timeout|read_timeout` (seconds). Defaults are 20s total / 10s connect / 15s read.
 
 ## Development
 

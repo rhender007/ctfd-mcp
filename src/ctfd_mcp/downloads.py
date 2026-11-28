@@ -2,10 +2,10 @@
 Download a challenge into a local workspace, in the same shape as the
 rangesio downloader:
 
-    <CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/problem.md   ($HOME/GitHub by default)
+    <download_dir>/<Event>/<Category>/<Challenge>/problem.md   ($HOME/GitHub by default)
                                                      /files/<attachments>
-    <CTFD_DOWNLOAD_DIR>/<Event>/README.md            (index of downloaded challenges)
-    <CTFD_DOWNLOAD_DIR>/<Event>/.ctfd-mcp-download.json
+    <download_dir>/<Event>/README.md            (index of downloaded challenges)
+    <download_dir>/<Event>/.ctfd-mcp-download.json
 
 Paths are never taken from the caller: every component comes from CTFd data
 and is sanitized for Windows and POSIX, so writes stay inside the event folder.
@@ -498,7 +498,7 @@ class DownloadMixin:
         """
         The event's name and id. CTFd keeps its name in an admin-only config, so
         it is read from the page title; it has no event id, so one is derived
-        from the URL. CTFD_EVENT_NAME / CTFD_EVENT_ID override both.
+        from the URL. The event_name / event_id settings override both.
         """
         if self._event_info is None:
             name = self.config.event_name
@@ -548,7 +548,7 @@ class DownloadMixin:
         return int(matches[0]["id"])
 
     async def _event_workspace(self) -> tuple[EventInfo, Path]:
-        """The event and its folder: <CTFD_DOWNLOAD_DIR or $HOME/GitHub>/<Event>."""
+        """The event and its folder: <download_dir setting or $HOME/GitHub>/<Event>."""
         event = await self.get_event_info()
         root = Path(self.config.download_dir or Path.home() / "GitHub").expanduser()
         return event, root / safe_component(
@@ -745,7 +745,7 @@ class DownloadMixin:
     ) -> dict[str, Any]:
         """
         Download a challenge (by id, or by exact name) into
-        <CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/ with problem.md and
+        <download_dir>/<Event>/<Category>/<Challenge>/ with problem.md and
         files/, and refresh the event's README.md index. Safe to re-run: the
         problem.md is regenerated (new hints, solve counts), unchanged files are
         kept, and a changed attachment is saved next to the old one.
@@ -935,7 +935,7 @@ class DownloadMixin:
             return {
                 "name": fname,
                 "status": "skipped",
-                "error": f"larger than CTFD_MAX_DOWNLOAD_MB ({self.config.max_download_mb:g} MB)",
+                "error": f"larger than the max_download_mb setting ({self.config.max_download_mb:g} MB)",
             }
         except (httpx.HTTPError, OSError, CTFdClientError) as exc:
             tmp.unlink(missing_ok=True)

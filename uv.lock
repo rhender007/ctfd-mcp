@@ -180,7 +180,6 @@ dependencies = [
     { name = "anyio" },
     { name = "httpx" },
     { name = "mcp" },
-    { name = "python-dotenv" },
 ]
 
 [package.dev-dependencies]
@@ -195,7 +194,6 @@ requires-dist = [
     { name = "anyio", specifier = ">=4.4" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mcp", specifier = ">=1.23.3,<2" },
-    { name = "python-dotenv", specifier = ">=1.2.1" },
 ]
 
 [package.metadata.requires-dev]
