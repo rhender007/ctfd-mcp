@@ -65,11 +65,32 @@ def _parse_datetime(value: Any) -> datetime.datetime | None:
     return parsed
 
 
+def _network_error(exc: httpx.RequestError) -> NetworkError:
+    """A NetworkError naming the failure; timeouts often carry no detail text."""
+    detail = str(exc).strip()
+    return NetworkError(
+        f"Network error talking to CTFd ({exc.__class__.__name__})"
+        + (f": {detail}" if detail else ".")
+    )
+
+
 class CTFdClient(ContainerMixin, DownloadMixin):
     """Thin async wrapper over the CTFd REST API for user-level actions."""
 
-    def __init__(self, config: Config, timeout: float | httpx.Timeout | None = None):
+    def __init__(
+        self,
+        config: Config,
+        timeout: float | httpx.Timeout | None = None,
+        serial_lock: asyncio.Lock | None = None,
+    ):
+        """
+        `serial_lock` lets a new client share an old one's lock (see
+        _serial_lock), so work still running on the old client and new work
+        never overlap; the server passes it when it switches to a new login.
+        """
         self.config = config
+        if serial_lock is not None:
+            self.__dict__["_serial_lock_obj"] = serial_lock
         if timeout is None:
             # generous defaults to avoid TLS stalls while still failing eventually
             timeout = httpx.Timeout(
@@ -99,13 +120,6 @@ class CTFdClient(ContainerMixin, DownloadMixin):
             cookies=cookies or None,
         )
         self._csrf_token = config.csrf_token
-        self._username = config.username
-        self._password = config.password
-        self._has_logged_in = False
-        # MCP clients run tool calls in parallel; serialize username/password logins
-        # and count them so concurrent auth failures trigger one re-login, not many.
-        self._login_lock = asyncio.Lock()
-        self._login_generation = 0
         # Seconds to wait before each GET retry (see _send).
         self._get_retry_delays: tuple[float, ...] = (0.5, 1.5)
 
@@ -150,28 +164,17 @@ class CTFdClient(ContainerMixin, DownloadMixin):
                 return m.group(1)
         return ""
 
-    async def _login(self, seen_generation: int | None = None) -> None:
+    async def login_with_password(
+        self, username: str, password: str
+    ) -> tuple[str, str | None]:
         """
-        Log in with username/password, one task at a time.
-
-        `seen_generation` is the login generation a caller saw before its request
-        failed with an auth error. If another task has logged in since, the new
-        session is already in place and this call does nothing.
+        Log in through CTFd's login form once and return the session cookie and
+        CSRF nonce, for `ctfd-mcp login --username` to save. The password is
+        only sent to CTFd here: it is never stored, and the server never logs
+        in again by itself (an expired session needs a new `ctfd-mcp login`).
         """
-        async with self._login_lock:
-            if (
-                seen_generation is not None
-                and seen_generation != self._login_generation
-            ):
-                return
-            await self._login_unlocked()
-
-    async def _login_unlocked(self) -> None:
-        """Perform the login. Callers must hold `_login_lock`."""
-        if not (self._username and self._password):
-            return
         try:
-            # Fetch login page to grab nonce like a browser.
+            # Fetch the login page first, like a browser, for its nonce.
             page = await self._client.get("/login")
             nonce = self._extract_nonce(page.text)
             headers = {"Referer": f"{self.config.base_url}/login"}
@@ -179,57 +182,38 @@ class CTFdClient(ContainerMixin, DownloadMixin):
                 headers["CSRF-Token"] = nonce
             resp = await self._client.post(
                 "/login",
-                data={
-                    "name": self._username,
-                    "password": self._password,
-                    "nonce": nonce,
-                },
+                data={"name": username, "password": password, "nonce": nonce},
                 headers=headers,
                 follow_redirects=True,
             )
-            if resp.status_code == 403:
-                # Verified against CTFd 3.8: a 403 here means the login form's CSRF
-                # nonce was rejected, and the session is not logged in.
-                raise AuthError(
-                    "Login failed: CTFd refused the login form (HTTP 403), usually "
-                    "because its CSRF nonce was rejected. Check the CTFd URL, then retry."
-                )
-            if resp.status_code not in (200, 302, 303):
-                raise AuthError(
-                    f"Login failed with provided credentials (code {resp.status_code})."
-                )
-            if _is_login_url(resp.url):
-                # A successful login redirects away from /login. CTFd answers a bad
-                # password by re-rendering the login form with HTTP 200.
-                raise AuthError(
-                    "Login failed: CTFd rejected the username or password "
-                    "(run `ctfd-mcp login --username` again)."
-                )
-            if nonce:
-                self._csrf_token = nonce
-            await self._refresh_csrf_token()
-            self._has_logged_in = True
-            self._login_generation += 1
-        except AuthError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            raise AuthError(f"Login failed: {exc}")
-
-    async def _ensure_login(self) -> None:
-        """
-        Ensure username/password login is performed when no token/session is present.
-        A no-op when token or session cookie is configured.
-        """
-        if (
-            not self.config.token
-            and not self.config.session_cookie
-            and self._username
-            and self._password
-            and not self._has_logged_in
-        ):
-            async with self._login_lock:
-                if not self._has_logged_in:  # another task may have logged in meanwhile
-                    await self._login_unlocked()
+        except httpx.RequestError as exc:
+            raise _network_error(exc) from exc
+        if resp.status_code == 403:
+            # Verified against CTFd 3.8: a 403 here means the login form's CSRF
+            # nonce was rejected, and the session is not logged in.
+            raise AuthError(
+                "Login failed: CTFd refused the login form (HTTP 403), usually "
+                "because its CSRF nonce was rejected. Check the CTFd URL, then retry."
+            )
+        if resp.status_code not in (200, 302, 303):
+            raise AuthError(f"Login failed (HTTP {resp.status_code}).")
+        if _is_login_url(resp.url):
+            # A successful login redirects away from /login. CTFd answers a bad
+            # password by re-rendering the login form with HTTP 200.
+            raise AuthError("Login failed: CTFd rejected the username or password.")
+        if nonce:
+            self._csrf_token = nonce
+        await self._refresh_csrf_token()
+        try:
+            cookie = self._client.cookies.get("session")
+        except httpx.CookieConflict:
+            cookie = next(
+                (c.value for c in self._client.cookies.jar if c.name == "session"),
+                None,
+            )
+        if not cookie:
+            raise AuthError("Login failed: CTFd did not set a session cookie.")
+        return cookie, self._csrf_token
 
     async def _ensure_csrf_token(self) -> None:
         """Refresh CSRF token if missing."""
@@ -241,7 +225,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
         CSRF is typically enforced for cookie-authenticated requests (session or browser login).
         API-token authenticated requests generally do not require CSRF.
         """
-        return bool(self.config.session_cookie or self._has_logged_in)
+        return bool(self.config.session_cookie)
 
     async def get_challenge_list(
         self,
@@ -797,9 +781,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
 
     @property
     def auth_method(self) -> str:
-        """Which credential is in use, following the config precedence."""
-        if self.config.username and self.config.password:
-            return "password"
+        """Which saved credential is in use: an API token or a session cookie."""
         if self.config.token:
             return "token"
         if self.config.session_cookie:
@@ -923,9 +905,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
                 if retries_left and not isinstance(exc, httpx.TimeoutException):
                     await asyncio.sleep(delays[attempt])
                     continue
-                raise NetworkError(
-                    f"Network error talking to CTFd ({exc.__class__.__name__}): {exc}"
-                ) from exc
+                raise _network_error(exc) from exc
             if response.status_code in _RETRYABLE_STATUSES and retries_left:
                 await asyncio.sleep(delays[attempt])
                 continue
@@ -940,10 +920,6 @@ class CTFdClient(ContainerMixin, DownloadMixin):
         _soft_statuses: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        # Lazy login if we only have username/password and no session/token.
-        await self._ensure_login()
-        login_generation = self._login_generation
-
         method_upper = method.upper()
         if method_upper in {"POST", "PUT", "PATCH", "DELETE"} and self._csrf_required():
             await self._ensure_csrf_token()
@@ -991,25 +967,7 @@ class CTFdClient(ContainerMixin, DownloadMixin):
             if soft_payload is not None:
                 return soft_payload
 
-        redirected_to_login = _redirected_to_login(response)
-        if (
-            (response.status_code == 401 or redirected_to_login)
-            and self._username
-            and self._password
-        ):
-            # For username/password flows, re-login and retry once to avoid infinite recursion.
-            if _retried:
-                raise AuthError("Unauthorized after re-login. Check credentials.")
-            await self._login(seen_generation=login_generation)
-            return await self._request(
-                method,
-                path,
-                _retried=True,
-                _soft_statuses=_soft_statuses,
-                **kwargs,
-            )
-
-        if 300 <= response.status_code < 400 and not redirected_to_login:
+        if 300 <= response.status_code < 400 and not _redirected_to_login(response):
             raise AuthError(
                 f"Unexpected redirect ({response.status_code}) to {response.headers.get('Location')}. "
                 "Check the saved token and CTFd URL (`ctfd-mcp login`)."

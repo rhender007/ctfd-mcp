@@ -82,8 +82,19 @@ PY
 
 # --- 4. log in ----------------------------------------------------------------------------
 say "Credentials (~/.ctfd-mcp/)"
-if "$CMD" status >/dev/null 2>&1; then
-    note "already logged in: $("$CMD" status 2>/dev/null | "$PYTHON" -c 'import json,sys; d=json.load(sys.stdin); print(d.get("ctfd_url"), "as", (d.get("user") or {}).get("name"))')"
+# Logged in means saved credentials exist. Whether CTFd answers right now (it can be
+# offline, behind a VPN, or the event over) is only reported, never a reason to log in again.
+CREDS="$HOME/.ctfd-mcp/credentials.json"
+if [ -f "$CREDS" ]; then
+    note "logged in: $("$PYTHON" -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+print(d.get("url"), "as", (d.get("user") or {}).get("name") or "?")' "$CREDS" 2>/dev/null || echo "$CREDS")"
+    if "$CMD" status >/dev/null 2>&1; then
+        note "CTFd accepts them"
+    else
+        note "could not confirm them with CTFd right now (offline, VPN, or the event is over?)"
+        note "check later with: ctfd-mcp status   (log in again with: ctfd-mcp login)"
+    fi
 elif [ -n "${CTFD_URL:-}" ]; then
     note "importing CTFD_URL and its credentials from your environment"
     "$CMD" login --from-env || note "import failed; run: ctfd-mcp login"
@@ -109,7 +120,8 @@ if command -v claude >/dev/null; then
     added+=("Claude Code (user scope)")
 fi
 
-# Codex: ~/.codex/config.toml.
+# Codex: ~/.codex/config.toml. Codex gives MCP tools 60 seconds by default; downloading
+# a whole event one challenge at a time can take minutes, so allow 10.
 if command -v codex >/dev/null || [ -d "$HOME/.codex" ]; then
     mkdir -p "$HOME/.codex"
     backup "$HOME/.codex/config.toml"
@@ -127,7 +139,7 @@ for line in lines:
         out.append(line)
 while out and not out[-1].strip():
     out.pop()
-block = ["", "[mcp_servers.ctfd]", f'command = "{cmd}"']
+block = ["", "[mcp_servers.ctfd]", f'command = "{cmd}"', "tool_timeout_sec = 600"]
 path.write_text("\n".join(out + block) + "\n")
 PY
     added+=("Codex (~/.codex/config.toml)")

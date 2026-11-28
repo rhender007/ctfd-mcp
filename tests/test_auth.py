@@ -1,6 +1,5 @@
 """Auth flows: token/session/password, CSRF, login redirects and check_auth."""
 
-import asyncio
 import datetime
 import json
 
@@ -9,7 +8,7 @@ import pytest
 from support import run
 
 from ctfd_mcp.config import Config
-from ctfd_mcp.ctfd_client import AuthError
+from ctfd_mcp.ctfd_client import AuthError, NetworkError
 
 
 def test_user_agent_header_custom(make_client):
@@ -305,36 +304,6 @@ def test_check_auth_expired_session_does_not_follow_login_redirect(make_client):
     assert "stale-cookie" not in json.dumps(result)
 
 
-def test_check_auth_wrong_password(make_client):
-    calls: list[tuple[str, str]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append((request.method, request.url.path))
-        if request.url.path == "/login":
-            # CTFd re-renders the login page with HTTP 200 on a bad password.
-            return httpx.Response(
-                200, text='<form><input name="nonce" value="n1"></form>'
-            )
-        if request.url.path == "/api/v1/users/me":
-            return httpx.Response(302, headers={"Location": "/login"})
-        return httpx.Response(200, json={"success": True, "data": {}})
-
-    cfg = Config(
-        base_url="https://ctfd.example.com", username="alice", password="hunter2"
-    )
-    client = make_client(httpx.MockTransport(handler), config=cfg)
-    try:
-        result = run(client.check_auth())
-    finally:
-        run(client.aclose())
-
-    assert ("POST", "/login") in calls
-    assert result["auth_method"] == "password"
-    assert result["status"] == "auth_failed"
-    assert "rejected the username or password" in result["message"]
-    assert "hunter2" not in json.dumps(result)
-
-
 def test_check_auth_unreachable(make_client):
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
@@ -374,8 +343,8 @@ def test_check_auth_wrong_url_reports_error(make_client, response):
     assert "CTFd URL" in result["message"]
 
 
-def _login_handler(calls: list, login_ok: bool, api_responses: list[httpx.Response]):
-    """Fake CTFd login flow. api_responses are served in order for /api/v1/challenges."""
+def _login_handler(calls: list, login_ok: bool = True, cookie: bool = True):
+    """Fake CTFd login form: a good password redirects away from /login."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append((request.method, request.url.path))
@@ -383,74 +352,68 @@ def _login_handler(calls: list, login_ok: bool, api_responses: list[httpx.Respon
         if path == "/login" and request.method == "GET":
             return httpx.Response(200, text='<input name="nonce" value="n1">')
         if path == "/login" and request.method == "POST":
-            if login_ok:
-                return httpx.Response(302, headers={"Location": "/challenges"})
-            return httpx.Response(200, text="Your username or password is incorrect")
+            if not login_ok:
+                return httpx.Response(
+                    200, text="Your username or password is incorrect"
+                )
+            headers = {"Location": "/challenges"}
+            if cookie:
+                headers["Set-Cookie"] = "session=sess-1; Path=/; HttpOnly"
+            return httpx.Response(302, headers=headers)
         if path == "/challenges":
             return httpx.Response(200, text='<input name="nonce" value="n2">')
-        if path == "/api/v1/csrf_token":
-            return httpx.Response(
-                200, json={"success": True, "data": {"csrf_token": "c1"}}
-            )
-        if path == "/api/v1/challenges":
-            return api_responses.pop(0)
         return httpx.Response(404)
 
     return httpx.MockTransport(handler)
 
 
-PASSWORD_CONFIG = Config(
-    base_url="https://ctfd.example.com", username="alice", password="hunter2"
-)
-
-
-CHALLENGES_OK = httpx.Response(
-    200, json={"success": True, "data": [{"id": 1, "name": "A", "category": "web"}]}
-)
-
-
-def test_password_login_success(make_client):
-    calls: list = []
-    transport = _login_handler(calls, login_ok=True, api_responses=[CHALLENGES_OK])
-    client = make_client(transport, config=PASSWORD_CONFIG)
+def _password_login(make_client, transport):
+    cfg = Config(base_url="https://ctfd.example.com")
+    client = make_client(transport, config=cfg)
     try:
-        result = run(client.get_challenge_list())
+        return run(client.login_with_password("alice", "hunter2"))
     finally:
         run(client.aclose())
 
-    assert [c["id"] for c in result] == [1]
+
+def test_password_login_returns_session_and_nonce(make_client):
+    calls: list = []
+    cookie, nonce = _password_login(make_client, _login_handler(calls))
+
+    assert cookie == "sess-1"
+    assert nonce == "n2"  # the challenges page nonce, as a browser would send
     assert calls.count(("POST", "/login")) == 1
 
 
 def test_password_login_wrong_password_raises_clear_error(make_client):
     calls: list = []
-    transport = _login_handler(calls, login_ok=False, api_responses=[])
-    client = make_client(transport, config=PASSWORD_CONFIG)
-    try:
-        with pytest.raises(AuthError, match="rejected the username or password"):
-            run(client.get_challenge_list())
-    finally:
-        run(client.aclose())
-
-    assert ("GET", "/api/v1/challenges") not in calls
+    with pytest.raises(AuthError, match="rejected the username or password"):
+        _password_login(make_client, _login_handler(calls, login_ok=False))
+    assert ("GET", "/challenges") not in calls
 
 
-def test_password_mode_relogs_in_when_session_expires(make_client):
-    calls: list = []
-    expired = httpx.Response(
-        302, headers={"Location": "/login?next=/api/v1/challenges"}
-    )
-    transport = _login_handler(
-        calls, login_ok=True, api_responses=[expired, CHALLENGES_OK]
-    )
-    client = make_client(transport, config=PASSWORD_CONFIG)
-    try:
-        result = run(client.get_challenge_list())
-    finally:
-        run(client.aclose())
+def test_password_login_without_session_cookie_fails(make_client):
+    with pytest.raises(AuthError, match="did not set a session cookie"):
+        _password_login(make_client, _login_handler([], cookie=False))
 
-    assert [c["id"] for c in result] == [1]
-    assert calls.count(("POST", "/login")) == 2
+
+def test_password_login_rejected_nonce_is_a_failure(make_client):
+    # Real CTFd 3.8: a bad or missing login nonce -> 403 and NOT logged in.
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, text='<input name="nonce" value="n1">')
+        return httpx.Response(403, text="<html>Forbidden</html>")
+
+    with pytest.raises(AuthError, match="HTTP 403"):
+        _password_login(make_client, httpx.MockTransport(handler))
+
+
+def test_password_login_unreachable_is_a_network_error(make_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    with pytest.raises(NetworkError, match="Network error"):
+        _password_login(make_client, httpx.MockTransport(handler))
 
 
 def test_expired_session_reports_login_redirect(make_client):
@@ -475,97 +438,24 @@ def test_expired_session_reports_login_redirect(make_client):
         run(client.aclose())
 
 
-# --- concurrent tool calls (Claude Code often runs tools in parallel) ---
-
-
-def _racing_login_transport(state: dict):
-    """
-    Password-login CTFd where every handler yields to the event loop, so
-    concurrent requests interleave. /api/v1/challenges answers with a login
-    redirect while state["expired"] was set when the request arrived.
-    """
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        if path == "/login" and request.method == "GET":
-            await asyncio.sleep(0)
-            return httpx.Response(200, text='<input name="nonce" value="n1">')
-        if path == "/login" and request.method == "POST":
-            await asyncio.sleep(0)
-            state["logins"] += 1
-            state["expired"] = False
-            return httpx.Response(302, headers={"Location": "/challenges"})
-        if path == "/challenges":
-            return httpx.Response(200, text='<input name="nonce" value="n2">')
-        if path == "/api/v1/csrf_token":
-            return httpx.Response(
-                200, json={"success": True, "data": {"csrf_token": "c1"}}
-            )
-        if path == "/api/v1/challenges":
-            expired = state["expired"]
-            await asyncio.sleep(0)
-            if expired:
-                return httpx.Response(302, headers={"Location": "/login"})
-            return httpx.Response(200, json={"success": True, "data": []})
-        return httpx.Response(404)
-
-    return httpx.MockTransport(handler)
-
-
-def test_parallel_first_calls_log_in_once(make_client):
-    state = {"logins": 0, "expired": False}
-    client = make_client(_racing_login_transport(state), config=PASSWORD_CONFIG)
-
-    async def three_calls():
-        return await asyncio.gather(*(client.get_challenge_list() for _ in range(3)))
-
-    try:
-        results = run(three_calls())
-    finally:
-        run(client.aclose())
-
-    assert results == [[], [], []]
-    assert state["logins"] == 1
-
-
-def test_parallel_expired_session_relogs_in_once(make_client):
-    state = {"logins": 0, "expired": False}
-    client = make_client(_racing_login_transport(state), config=PASSWORD_CONFIG)
-
-    async def scenario():
-        await client.get_challenge_list()  # initial login
-        state["expired"] = True  # the session expires mid-event
-        return await asyncio.gather(*(client.get_challenge_list() for _ in range(3)))
-
-    try:
-        results = run(scenario())
-    finally:
-        run(client.aclose())
-
-    assert results == [[], [], []]
-    assert state["logins"] == 2  # the initial login plus one re-login
-
-
-def test_password_login_rejected_nonce_is_a_failure(make_client):
-    # Real CTFd 3.8: a bad or missing login nonce -> 403 and NOT logged in.
-    calls: list = []
+def test_expired_session_is_not_logged_in_again(make_client):
+    # Passwords are never stored, so an expired session is reported, not renewed.
+    calls: list[tuple[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append((request.method, request.url.path))
-        if request.url.path == "/login" and request.method == "GET":
-            return httpx.Response(200, text='<input name="nonce" value="n1">')
-        if request.url.path == "/login":
-            return httpx.Response(403, text="<html>Forbidden</html>")
-        return httpx.Response(200, json={"success": True, "data": []})
+        if request.url.path == "/api/v1/challenges":
+            return httpx.Response(302, headers={"Location": "/login"})
+        return httpx.Response(200, text="<html>login form</html>")
 
-    client = make_client(httpx.MockTransport(handler), config=PASSWORD_CONFIG)
+    cfg = Config(base_url="https://ctfd.example.com", session_cookie="stale")
+    client = make_client(httpx.MockTransport(handler), config=cfg)
     try:
-        with pytest.raises(AuthError, match="HTTP 403"):
+        with pytest.raises(AuthError, match="ctfd-mcp login"):
             run(client.get_challenge_list())
     finally:
         run(client.aclose())
-
-    assert ("GET", "/api/v1/challenges") not in calls
+    assert ("POST", "/login") not in calls
 
 
 # --- token expiry in check_auth (GET /api/v1/tokens) ---
@@ -671,23 +561,24 @@ def test_check_auth_token_list_failure_keeps_status_ok(make_client, frozen_now):
     assert result["tokens_note"].startswith("Could not list your tokens")
 
 
-def test_check_auth_password_mode_skips_token_list(make_client):
-    calls: list = []
-    transport = _login_handler(calls, login_ok=True, api_responses=[])
+def test_check_auth_session_mode_skips_token_list(make_client):
+    calls: list[str] = []
 
-    def with_me(request):
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
         if request.url.path == "/api/v1/users/me":
             return httpx.Response(
                 200, json={"success": True, "data": {"id": 10, "name": "alice"}}
             )
-        return transport.handler(request)
+        return httpx.Response(404)
 
-    client = make_client(httpx.MockTransport(with_me), config=PASSWORD_CONFIG)
+    cfg = Config(base_url="https://ctfd.example.com", session_cookie="sess")
+    client = make_client(httpx.MockTransport(handler), config=cfg)
     try:
         result = run(client.check_auth())
     finally:
         run(client.aclose())
 
-    assert result["status"] == "ok"
+    assert result["status"] == "ok" and result["auth_method"] == "session"
     assert "tokens" not in result
-    assert ("GET", "/api/v1/tokens") not in calls
+    assert "/api/v1/tokens" not in calls

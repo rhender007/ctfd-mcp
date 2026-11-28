@@ -35,7 +35,7 @@ Tests are grouped by area:
 |---|---|
 | `tests/conftest.py` | `base_config` and `make_client` fixtures (a client on a mock transport, GET retries without delays) |
 | `tests/support.py` | `run()` helper for calling async code |
-| `tests/test_auth.py` | token/session/password auth, CSRF, login redirects, `check_auth` |
+| `tests/test_auth.py` | token/session auth, the one-time password login (`login_with_password`), CSRF, login redirects, `check_auth` |
 | `tests/test_challenges.py` | challenge list/details (attempts, hints), flag submission |
 | `tests/test_challenge_activity.py` | `get_challenge_solves`, `get_user_private_submissions`, `get_challenge_solution` |
 | `tests/test_hints.py` | `get_challenge_hints`, `get_hint` |

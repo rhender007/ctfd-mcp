@@ -52,9 +52,6 @@ class Config:
     total_timeout: float | None = None
     connect_timeout: float | None = None
     read_timeout: float | None = None
-    # Only used while `ctfd-mcp login --username` exchanges a password for a session.
-    username: str | None = None
-    password: str | None = None
     user_agent: str | None = None
     # download_challenge: workspace root, event naming, per-file size cap.
     download_dir: Path | None = None

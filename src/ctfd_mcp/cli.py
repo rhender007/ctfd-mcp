@@ -33,7 +33,7 @@ from .config import (
     unset_setting,
     validate_url,
 )
-from .errors import CTFdClientError
+from .errors import CTFdClientError, NetworkError
 
 # What `login --from-env` imports from the variables the server used to read.
 ENV_SETTINGS = {
@@ -168,15 +168,34 @@ async def password_session(
     """Log in with a password once; return the session cookie and CSRF nonce."""
     from .ctfd_client import CTFdClient
 
-    client = CTFdClient(Config(url, username=username, password=password))
+    client = CTFdClient(Config(url))
     try:
-        await client._ensure_login()
-        cookie = client._client.cookies.get("session")
-        if not cookie:
-            raise ConfigError("CTFd did not return a session cookie after logging in.")
-        return cookie, client._csrf_token
+        return await client.login_with_password(username, password)
     finally:
         await client.aclose()
+
+
+def _sentence(text: str | None) -> str:
+    """`text` ending with a full stop, so messages can be joined after it."""
+    text = (text or "").strip()
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def _verify_failure(url: str, status: dict[str, Any]) -> str:
+    """Why `login` saved nothing, worded for what check_auth found."""
+    state, message = status.get("status"), _sentence(status.get("message"))
+    if state == "auth_failed":
+        return f"CTFd did not accept these credentials: {message} Nothing was saved."
+    if state == "unreachable":
+        what = f"Could not reach CTFd at {url}"
+    elif state == "error":
+        what = f"{url} did not answer like a CTFd"
+    else:
+        what = f"Could not check the credentials ({state})"
+    return (
+        f"{what}: {message} Nothing was saved. Check the URL, your network and "
+        "VPN, or pass --no-verify to save the credentials without checking them."
+    )
 
 
 def cmd_login(args: argparse.Namespace) -> int:
@@ -215,7 +234,16 @@ def cmd_login(args: argparse.Namespace) -> int:
 
     token = cookie = csrf = None
     if method == "password":
-        cookie, csrf = asyncio.run(password_session(url, username, secret))
+        try:
+            cookie, csrf = asyncio.run(password_session(url, username, secret))
+        except NetworkError as exc:
+            # A password login needs CTFd itself, so --no-verify cannot help here.
+            print(
+                f"error: Could not reach CTFd at {url}: {_sentence(str(exc))} "
+                "Nothing was saved. Check the URL, your network and VPN.",
+                file=sys.stderr,
+            )
+            return 1
     elif method == "session":
         cookie = secret
     else:
@@ -227,11 +255,7 @@ def cmd_login(args: argparse.Namespace) -> int:
             verify(Config(url, token=token, session_cookie=cookie, csrf_token=csrf))
         )
         if status.get("status") != "ok":
-            print(
-                f"error: CTFd did not accept these credentials ({status.get('status')}): "
-                f"{status.get('message')}. Nothing was saved.",
-                file=sys.stderr,
-            )
+            print(f"error: {_verify_failure(url, status)}", file=sys.stderr)
             return 1
         user = status.get("user")
 

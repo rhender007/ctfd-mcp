@@ -506,8 +506,6 @@ class DownloadMixin:
             name = self.config.event_name
             if not name:
                 try:
-                    # Logged in first, so the title is the one players see.
-                    await self._ensure_login()
                     page = await self._client.get("/", headers={"Accept": "text/html"})
                     name = html_title(page.text)
                 except (httpx.HTTPError, CTFdClientError):

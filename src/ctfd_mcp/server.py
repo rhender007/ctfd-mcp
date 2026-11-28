@@ -23,6 +23,9 @@ from .errors import NoInstanceError
 _client: CTFdClient | None = None
 _client_stamp: tuple[int | None, int | None] | None = None
 _client_lock = asyncio.Lock()
+# Clients replaced after a new login or setting. A tool call may still be using
+# one (a long download), so they are closed when the server exits, not at once.
+_retired_clients: list[CTFdClient] = []
 
 
 def _format_error(exc: Exception) -> RuntimeError:
@@ -51,13 +54,16 @@ def _format_error(exc: Exception) -> RuntimeError:
 
 
 async def _close_client() -> None:
+    """Close the current client and every retired one (at server exit)."""
     global _client
-    if _client is None:
-        return
-    try:
-        await _client.aclose()
-    finally:
-        _client = None
+    clients = [c for c in (_client, *_retired_clients) if c is not None]
+    _client = None
+    _retired_clients.clear()
+    for client in clients:
+        try:
+            await client.aclose()
+        except Exception:  # noqa: BLE001 - closing is best effort at shutdown
+            pass
 
 
 @asynccontextmanager
@@ -83,11 +89,16 @@ async def _get_client() -> CTFdClient:
         stamp = store_stamp()
         if _client is not None and stamp == _client_stamp:
             return _client
-        if _client is not None:
-            await _close_client()
         config = load_config()
-        _client = CTFdClient(config)
+        old = _client
+        # Share the old client's lock, so a download still running on it and new
+        # downloads or instance actions queue behind each other as before.
+        _client = CTFdClient(
+            config, serial_lock=old._serial_lock() if old is not None else None
+        )
         _client_stamp = stamp
+        if old is not None:
+            _retired_clients.append(old)
         return _client
 
 

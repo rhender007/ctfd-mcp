@@ -499,32 +499,6 @@ def test_default_workspace_is_home_github_event_name(
     )
 
 
-def test_event_name_is_read_after_logging_in(make_client):
-    calls: list[tuple[str, str]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append((request.method, request.url.path))
-        if request.url.path == "/login" and request.method == "GET":
-            return httpx.Response(200, text='<input name="nonce" value="n1">')
-        if request.url.path == "/login":
-            return httpx.Response(302, headers={"Location": "/challenges"})
-        if request.url.path == "/challenges":
-            return httpx.Response(200, text='<input name="nonce" value="n2">')
-        if request.url.path == "/":
-            return httpx.Response(200, text="<title>Private CTF 2026</title>")
-        return httpx.Response(404, json={"success": False})
-
-    cfg = Config(base_url=BASE, username="alice", password="hunter2")
-    client = make_client(httpx.MockTransport(handler), config=cfg)
-    try:
-        event = run(client.get_event_info())
-    finally:
-        run(client.aclose())
-
-    assert event.name == "Private CTF 2026"
-    assert calls.index(("POST", "/login")) < calls.index(("GET", "/"))
-
-
 # --- concurrent downloads (agents often call tools in parallel) ---------------
 
 

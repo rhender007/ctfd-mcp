@@ -95,7 +95,10 @@ claude mcp add --scope user ctfd -- /home/kali/.local/bin/ctfd-mcp
 ```toml
 [mcp_servers.ctfd]
 command = "/home/kali/.local/bin/ctfd-mcp"
+tool_timeout_sec = 600
 ```
+
+Codex gives MCP tools 60 seconds by default; `download_all_challenges` and `fetch_new_challenges` download one challenge at a time and can take minutes on a large event.
 
 ### Gemini CLI
 
@@ -139,6 +142,7 @@ Codex (`%USERPROFILE%\.codex\config.toml`):
 [mcp_servers.ctfd]
 command = "C:\\Windows\\System32\\wsl.exe"
 args = ["--distribution", "kali-linux", "--user", "kali", "--cd", "/home/kali", "--exec", "/home/kali/.local/bin/ctfd-mcp"]
+tool_timeout_sec = 600
 ```
 
 They run as your Linux user, so they share the `~/.ctfd-mcp/` you log in to on the Linux side: nothing else to set up on Windows.
@@ -315,7 +319,7 @@ Call `check_auth()` before an event starts, or whenever other tools fail with au
 | `error` | Something answered, but not like CTFd (an HTML page, a 404, or no user record). | Check that the saved CTFd URL points at the CTFd instance itself (`ctfd-mcp login`). |
 | `config_error` | Not logged in, or `~/.ctfd-mcp/` holds something invalid. | Run `ctfd-mcp login` (see [Log in](#log-in)). |
 
-`auth_method` reports which credential was used (`password`, `token` or `session`), following the auth priority described below.
+`auth_method` reports which saved credential was used: `token`, or `session` (a browser cookie, or the session `ctfd-mcp login --username` saved).
 
 With token auth, `check_auth` also reads `GET /api/v1/tokens` so a token cannot expire unnoticed mid-event:
 
@@ -335,7 +339,7 @@ CTFd sends expired sessions and rejected logins to `/login` with a redirect. `ch
 - Missing env/config -> clear MCP error.
 - 401/403 -> auth failed, check token or session cookie. When CTFd says the token has expired, the error says so and points to Settings > Access Tokens. When CTFd gives a reason for a 403 (the CTF has ended, a challenge is locked), the error reads `Forbidden: CTFd refused the request: <reason>` instead, since the credentials themselves are fine. Flask's generic 401/403/404 texts are left out of messages.
 - Redirect to `/login` -> the session expired or the credentials were rejected. It is reported as an auth error naming the login redirect, instead of returning the login page's HTML; run `ctfd-mcp login` again.
-- Wrong username or password -> reported at login ("CTFd rejected the username or password") rather than as a later, unrelated error. A 403 on the login form means CTFd rejected its CSRF nonce, and is reported as a login failure too.
+- Wrong username or password -> `ctfd-mcp login --username` reports "CTFd rejected the username or password" and saves nothing. A 403 on the login form means CTFd rejected its CSRF nonce, and is reported as a login failure too.
 - Unsure whether credentials are the problem? Run `check_auth()` (see [Checking your credentials](#checking-your-credentials)).
 - 404 -> not found (or dynamic container API missing).
 - 429 -> rate limited (Retry-After and CTFd's message if present). For `post_challenge_attempt`, 403/429 refusals are results, not errors (see [Flag submission results](#flag-submission-results)).

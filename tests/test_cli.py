@@ -9,6 +9,7 @@ from support import run
 
 from ctfd_mcp import cli, server
 from ctfd_mcp.config import (
+    ConfigError,
     credentials_path,
     load_config,
     save_credentials,
@@ -184,4 +185,71 @@ def test_server_picks_up_a_new_login(monkeypatch):
 
     assert second is not first
     assert second.config.base_url == "https://second.example.com"
+    # The old client may still be mid-download: kept open, sharing its lock.
+    assert not first._client.is_closed
+    assert second._serial_lock() is first._serial_lock()
     run(server._close_client())
+    assert first._client.is_closed and second._client.is_closed
+
+
+def test_logout_while_running_reports_not_logged_in(monkeypatch):
+    monkeypatch.setattr(server, "_client", None)
+    monkeypatch.setattr(server, "_client_stamp", None)
+    save_credentials("https://first.example.com", token="one")
+    run(server._get_client())
+    credentials_path().unlink()
+    with pytest.raises(ConfigError, match="Not logged in"):
+        run(server._get_client())
+    run(server._close_client())
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        ("unreachable", "Could not reach CTFd at https://ctf.example.com"),
+        ("error", "https://ctf.example.com did not answer like a CTFd"),
+    ],
+)
+def test_login_explains_why_it_could_not_verify(monkeypatch, capsys, status, expected):
+    async def fake_verify(config):
+        return {"status": status, "message": "Network error talking to CTFd."}
+
+    monkeypatch.setattr(cli, "verify", fake_verify)
+    _stdin(monkeypatch, "tok\n")
+    assert cli.main(["login", "--url", "https://ctf.example.com", "--stdin"]) == 1
+    err = capsys.readouterr().err
+    assert expected in err and "--no-verify" in err and "Nothing was saved" in err
+    assert "did not accept" not in err
+    assert not credentials_path().exists()
+
+
+def test_password_login_unreachable_explains(monkeypatch, capsys):
+    from ctfd_mcp.errors import NetworkError
+
+    async def unreachable(url, username, password):
+        raise NetworkError("Network error talking to CTFd (ConnectTimeout).")
+
+    monkeypatch.setattr(cli, "password_session", unreachable)
+    _stdin(monkeypatch, "hunter2\n")
+    code = cli.main(
+        ["login", "--url", "https://ctf.example.com", "--username", "bob", "--stdin"]
+    )
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "Could not reach CTFd at https://ctf.example.com" in err
+    assert "(ConnectTimeout). Nothing was saved." in err
+    assert "--no-verify" not in err  # a password login cannot skip CTFd
+    assert not credentials_path().exists()
+
+
+def test_network_error_without_detail_reads_cleanly():
+    import httpx
+
+    from ctfd_mcp.ctfd_client import _network_error
+
+    assert str(_network_error(httpx.ConnectTimeout(""))) == (
+        "Network error talking to CTFd (ConnectTimeout)."
+    )
+    assert str(_network_error(httpx.ConnectError("refused"))).endswith(
+        "(ConnectError): refused"
+    )
