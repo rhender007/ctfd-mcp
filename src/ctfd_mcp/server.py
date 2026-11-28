@@ -81,7 +81,13 @@ async def list_challenges(category: str | None = None, only_unsolved: bool = Fal
         raise _format_error(exc)
 
 
-@mcp.tool(description="Get challenge details (description, files, meta) by ID.")
+@mcp.tool(
+    description=(
+        "Get challenge details by ID: description, files, connection info, solves, "
+        "attempts / max_attempts / attempts_remaining (null = unlimited) and hints "
+        "(content only for unlocked hints)."
+    )
+)
 async def challenge_details(challenge_id: int):
     client = await _get_client()
     try:
@@ -90,12 +96,68 @@ async def challenge_details(challenge_id: int):
         raise _format_error(exc)
 
 
-@mcp.tool(description="Submit a flag for a challenge ID.")
+@mcp.tool(
+    description=(
+        "Submit a flag for a challenge ID. Returns CTFd's status and message: "
+        "correct, incorrect, already_solved, partial, or a refusal such as paused, "
+        "ratelimited (too fast, or no tries remaining: stop guessing) and forbidden "
+        "(e.g. the CTF has ended). Check attempts_remaining in challenge_details first."
+    )
+)
 async def submit_flag(challenge_id: int, flag: str):
     client = await _get_client()
     try:
         return await client.submit_flag(challenge_id, flag)
     except Exception as exc:  # noqa: BLE001 - map to user-friendly MCP error
+        raise _format_error(exc)
+
+
+@mcp.tool(
+    description=(
+        "Check that the configured CTFd credentials still work (token not expired, "
+        "session still valid). Returns status ok / auth_failed / unreachable / error / "
+        "config_error with the CTFd URL, auth method and username. Never returns secrets."
+    )
+)
+async def check_auth():
+    try:
+        client = await _get_client()
+    except ConfigError as exc:
+        return {"status": "config_error", "message": str(exc)}
+    try:
+        return await client.check_auth()
+    except Exception as exc:  # noqa: BLE001
+        raise _format_error(exc)
+
+
+@mcp.tool(
+    description=(
+        "Get scoreboard standings (pos, name, score; team members in team mode). "
+        "Returns the top `limit` entries (default 10; 0 or null for all) plus the total count. "
+        "Your own row (your team's in team mode) is marked me=true and returned as `me`; "
+        "if you are outside the top `limit`, `around_me` lists you with `neighbors` rows "
+        "above and below (default 2)."
+    )
+)
+async def scoreboard(limit: int | None = 10, neighbors: int = 2):
+    client = await _get_client()
+    try:
+        return await client.get_scoreboard(limit=limit, neighbors=neighbors)
+    except Exception as exc:  # noqa: BLE001
+        raise _format_error(exc)
+
+
+@mcp.tool(
+    description=(
+        "Get your own score, place and solved challenges with a per-category count. "
+        "In team mode, score, place and solves are the team's."
+    )
+)
+async def my_progress():
+    client = await _get_client()
+    try:
+        return await client.get_progress()
+    except Exception as exc:  # noqa: BLE001
         raise _format_error(exc)
 
 
@@ -155,6 +217,10 @@ def _challenge_markdown(details: dict[str, Any]) -> str:
         subtitle.append(f"Points: {details['value']}")
     if details.get("solved") is not None:
         subtitle.append("Solved" if details["solved"] else "Unsolved")
+    if details.get("max_attempts"):
+        subtitle.append(
+            f"Attempts: {details.get('attempts') or 0}/{details['max_attempts']}"
+        )
     if subtitle:
         lines.append(" / ".join(subtitle))
 
@@ -175,6 +241,17 @@ def _challenge_markdown(details: dict[str, Any]) -> str:
         lines.append("")
         lines.append("## Files")
         lines.extend(f"- {url}" for url in files)
+
+    hints = details.get("hints") or []
+    if hints:
+        lines.append("")
+        lines.append("## Hints")
+        for hint in hints:
+            label = hint.get("title") or f"Hint {hint.get('id')}"
+            if hint.get("unlocked"):
+                lines.append(f"- {label}: {hint.get('content')}")
+            else:
+                lines.append(f"- {label} (locked, costs {hint.get('cost') or 0})")
 
     return "\n".join(lines).strip() or "No challenge details available."
 

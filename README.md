@@ -6,7 +6,7 @@
 [![Python](https://img.shields.io/badge/Python-3.13%2B-blue)](https://www.python.org/downloads/)
 [![Issues](https://img.shields.io/github/issues/umbra2728/ctfd-mcp)](https://github.com/umbra2728/ctfd-mcp/issues)
 
-MCP server that lets a regular CTFd user list challenges, read details, start/stop dynamic docker instances, and submit flags.
+MCP server that lets a regular CTFd user list challenges, read details, start/stop dynamic docker instances, submit flags, check the scoreboard and their own progress, and verify that their credentials still work.
 
 ## Requirements
 
@@ -75,34 +75,90 @@ CTFD_TOKEN = "your_user_token"
 
 ## Exposed tools
 
+- `check_auth()` — verify the configured credentials against CTFd (see [Checking your credentials](#checking-your-credentials)). Returns `status`, `ctfd_url`, `auth_method` and, when valid, `user` and `team_id`. Never returns the token, cookie or password.
 - `list_challenges(category?, only_unsolved?)` — list visible challenges, optional category/unsolved filter.
-- `challenge_details(challenge_id)` — description (HTML + `description_text`), metadata, attachment URLs, solved status.
-- `submit_flag(challenge_id, flag)` — attempt a flag; returns status/message.
+- `challenge_details(challenge_id)` — description (HTML + `description_text`), metadata, attachment URLs, solved status, `solves`, `attempts` / `max_attempts` / `attempts_remaining` (`null` when attempts are unlimited) and `hints` (`id`, `title`, `cost`, `unlocked`, plus `content` for unlocked hints). Hints are never unlocked automatically, since unlocking costs points.
+- `submit_flag(challenge_id, flag)` — attempt a flag; returns CTFd's `status` and `message` (see [Flag submission results](#flag-submission-results)).
 - `start_container(challenge_id)` — unified start; auto-detects dynamic_docker, ctfd-owl or k8s `/api/v1/k8s`.
 - `stop_container(container_id?, challenge_id?)` — unified stop; whale can be stopped with just `container_id`, owl/k8s need `challenge_id`.
+- `scoreboard(limit?, neighbors?)` — standings (`pos`, `name`, `score`, `account_id`, `account_type`, plus `bracket` and team `members` when present). Returns the top `limit` entries (default 10; `0` or `null` for all), `total` (the full number of ranked accounts) and your own position (see [Your position on the scoreboard](#your-position-on-the-scoreboard)).
+- `my_progress()` — your `user` (id, name, score, place), your `team` in team mode, and your solves (`challenge_id`, `name`, `category`, `value`, `date`) with `solve_count` and `solves_by_category`. `solves_scope` says whether the solves are the user's or the team's.
 
 Attachments are returned as absolute URLs in `files`; the client/host can fetch them directly.
 
+To see what is left to solve, combine `my_progress()` with `list_challenges(only_unsolved=true)`.
+
+## Flag submission results
+
+`submit_flag` returns CTFd's verdict as `status` and `message` instead of raising, including the refusals CTFd sends with HTTP 403/429:
+
+| `status` | Meaning |
+|---|---|
+| `correct` / `incorrect` / `partial` | CTFd's verdict. An `incorrect` message usually says how many tries remain. |
+| `already_solved` | You (or your team) solved it before. |
+| `ratelimited` | Not accepted: no tries remaining (`"You have 0 tries remaining"`), submitting too fast (`retry_after` gives the seconds when CTFd sends it), or another submission still being processed. Stop guessing. |
+| `paused` | The organizers paused the CTF. |
+| `forbidden` | CTFd refused with its own message, e.g. the CTF has ended or has not started, or you need to join a team first. |
+| `authentication_required` | Not logged in: run `check_auth()`. |
+
+Check `attempts_remaining` in `challenge_details` before guessing on challenges with limited attempts. Submissions are never retried automatically, so a flaky connection cannot use up attempts.
+
+## Your position on the scoreboard
+
+`scoreboard` looks up your account with the same `GET /api/v1/users/me` request `check_auth` uses, and matches it by account id (your team's id in team mode). Ids are stable; names can be edited, and a user and a team can share a name.
+
+- Your row is marked `"me": true` in `standings` and also returned as `me`.
+- If you are outside the top `limit`, `around_me` lists your row with `neighbors` rows above and below (default 2), so you can see who you are racing. Rows already in `standings` are not repeated.
+- If you are not on the board (no points yet, or hidden from the scoreboard), or your account cannot be looked up, `me` is `null` and `me_note` explains why. The standings are still returned.
+
+## Checking your credentials
+
+Call `check_auth()` before an event starts, or whenever other tools fail with auth errors. It makes one real request (`GET /api/v1/users/me`) with the configured credentials, so it catches expired tokens and sessions, not just missing ones. Unlike the other tools it returns a status instead of raising:
+
+| `status` | Meaning | What to do |
+|---|---|---|
+| `ok` | Credentials work. `user` and `team_id` say who you are logged in as. | Nothing. |
+| `auth_failed` | CTFd rejected the credentials: invalid or expired token, expired session cookie, or wrong username/password. `message` says which when CTFd reports it (for example, an expired token). | Generate a new token in CTFd under Settings > Access Tokens, or refresh `CTFD_SESSION` / `CTFD_PASSWORD`. |
+| `unreachable` | No connection to `CTFD_URL` (DNS, refused connection, TLS error, timeout). | Check the URL, VPN and network. |
+| `error` | Something answered, but not like CTFd (an HTML page, a 404, or no user record). | Check that `CTFD_URL` points at the CTFd instance itself. |
+| `config_error` | Required env vars are missing or invalid. | Set `CTFD_URL` and one auth method (see [Requirements](#requirements)). |
+
+`auth_method` reports which credential was used (`password`, `token` or `session`), following the auth priority described below.
+
+CTFd sends expired sessions and rejected logins to `/login` with a redirect. `check_auth` does not follow that redirect, so these show up as `auth_failed` instead of a confusing HTML response.
+
 ## MCP resources
 
-- `resource://ctfd/challenges/{challenge_id}` — markdown snapshot of a challenge (metadata, description, attachment URLs, connection info if present).
+- `resource://ctfd/challenges/{challenge_id}` — markdown snapshot of a challenge (metadata, attempts used when attempts are limited, description, attachment URLs, connection info and hints if present; locked hints show only their cost).
 
 ## Error handling
 
 - Missing env/config -> clear MCP error.
-- 401/403 -> auth failed, check token or session cookie.
+- 401/403 -> auth failed, check token or session cookie. When CTFd says the token has expired, the error says so and points to Settings > Access Tokens. When CTFd explains the refusal (for example, a locked challenge), its message is appended as `CTFd said: ...`.
+- Redirect to `/login` -> the session expired or the credentials were rejected. With `CTFD_USERNAME`/`CTFD_PASSWORD` the client logs in again and retries once; otherwise it reports an auth error naming the login redirect instead of returning the login page's HTML.
+- Wrong username or password -> reported at login ("CTFd rejected the username or password") rather than as a later, unrelated error.
+- Unsure whether credentials are the problem? Run `check_auth()` (see [Checking your credentials](#checking-your-credentials)).
 - 404 -> not found (or dynamic container API missing).
-- 429 -> rate limited (Retry-After if present).
-- Other HTTP/API errors -> surfaced as MCP errors with CTFd message/status.
+- 429 -> rate limited (Retry-After and CTFd's message if present). For `submit_flag`, 403/429 refusals are results, not errors (see [Flag submission results](#flag-submission-results)).
+- Other HTTP/API errors -> surfaced as MCP errors with CTFd's message, or the page text trimmed to 500 characters (so a proxy error page does not flood the conversation).
+
+### Retries
+
+CTFd instances often struggle in the first minutes of an event. Read-only requests (GET) are retried up to twice, after 0.5s and 1.5s, on HTTP 502/503/504 and on connection errors (DNS failure, refused or reset connection).
+
+- Timeouts are not retried: the request already waited the full timeout (`CTFD_TIMEOUT`, `CTFD_READ_TIMEOUT`).
+- Requests that change state (`submit_flag`, starting/stopping instances) are never retried, so a retry cannot spend an attempt or start a second instance.
 
 ## Notes and troubleshooting
 
 - Dynamic containers require the ctfd-whale (dynamic_docker) plugin on the target CTFd; otherwise `/api/v1/containers` returns 404.
 - Owl challenges (`dynamic_check_docker`) use a different endpoint: `/plugins/ctfd-owl/container?challenge_id=<id>`. They usually require a session cookie, and some setups require a CSRF token; set `CTFD_CSRF_TOKEN` if needed.
 - Some events expose Kubernetes-backed instances at `/api/v1/k8s/{get,create,delete}` with multipart form data; the client will try these when the challenge type includes `k8s` (or when a dynamic_docker endpoint is missing).
-- If the server redirects you to `/login` (302) when using a token, switch to a browser session cookie: set `CTFD_SESSION` from the `session` cookie after logging in.
+- If the server redirects you to `/login` (302) when using a token, switch to a browser session cookie: set `CTFD_SESSION` from the `session` cookie after logging in. `check_auth()` reports this case as `auth_failed` with the redirect target in `message`.
 - The client now supports logging in with `CTFD_USERNAME` and `CTFD_PASSWORD`; these fields take precedence over stale tokens/sessions.
 - Auth priority: username/password first, then token, then session cookie. Lower-priority credentials are ignored when a higher-priority option is present.
+- Organizers can hide the scoreboard (common during the final hour of an event). CTFd then answers `/api/v1/scoreboard` with 403, and `scoreboard` reports that scores may be hidden instead of a generic auth error. `place` in `my_progress` can be `null` for the same reason.
+- In team mode, `my_progress` reads `/api/v1/teams/me` and `/api/v1/teams/me/solves`, so the score, place and solves are the team's (what the scoreboard ranks). In user mode it reads `/api/v1/users/me/solves`.
 
 ## Support / feedback
 

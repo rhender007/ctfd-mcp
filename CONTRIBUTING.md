@@ -24,10 +24,10 @@ uv run ruff check --fix .
 ## Tests
 
 ```bash
-uv run python -m unittest discover -s tests
+uv run pytest
 ```
 
-`tests/test_ctfd_client.py` includes live tests that only run when `CTFD_URL` and credentials are set; otherwise they are skipped.
+All tests are offline: CTFd responses are mocked with `httpx.MockTransport`, so no `CTFD_URL` or credentials are needed. New tools should get tests in the same style, covering success, auth failures and error mapping in `ctfd_mcp.server`.
 
 ## Pre-commit
 
