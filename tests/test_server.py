@@ -159,3 +159,26 @@ def test_server_tools_map_errors(monkeypatch: pytest.MonkeyPatch):
         run(my_progress())
     with pytest.raises(RuntimeError, match="CTFd API error: boom"):
         run(post_challenge_attempt(1, "flag"))
+
+
+def test_tool_descriptions_say_whether_they_change_anything():
+    import asyncio as _asyncio
+
+    from ctfd_mcp.server import mcp
+
+    tools = {t.name: t.description or "" for t in _asyncio.run(mcp.list_tools())}
+    changes_things = {
+        "post_challenge_attempt",
+        "download_challenge",
+        "fetch_new_challenges",
+        "start_container",
+        "extend_container",
+        "stop_container",
+    }
+    read_only = set(tools) - changes_things
+    assert {n for n in tools if n.startswith("get_")} <= read_only
+    for name in read_only:
+        assert "Read-only" in tools[name], name
+    for name in changes_things:
+        assert "Read-only" not in tools[name], name
+        assert "never" in tools[name].lower(), name  # says what it will not do

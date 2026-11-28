@@ -73,6 +73,13 @@ async def _get_client() -> CTFdClient:
     return _client
 
 
+# Appended to the description of every tool that changes nothing.
+READ_ONLY = (
+    " Read-only: never downloads or writes files, submits flags, unlocks hints, "
+    "or starts, extends or stops instances."
+)
+
+
 def _map_errors(func: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
     """Turn any exception from a tool or resource into a readable MCP error."""
 
@@ -102,7 +109,7 @@ def _ctfd_tool(description: str):
     "`solves` counts the accounts that solved each one: sort unsolved challenges by "
     "it to find the easiest points. `locked` challenges need prerequisite "
     "challenges solved first and cannot be opened yet. Optional filters: category, "
-    "only_unsolved."
+    "only_unsolved." + READ_ONLY
 )
 async def get_challenge_list(category: str | None = None, only_unsolved: bool = False):
     client = await _get_client()
@@ -114,7 +121,7 @@ async def get_challenge_list(category: str | None = None, only_unsolved: bool = 
 @_ctfd_tool(
     "Get challenge details by ID: description, files, connection info, solves, "
     "attempts / max_attempts / attempts_remaining (null = unlimited) and hints "
-    "(content only for unlocked hints)."
+    "(content only for unlocked hints)." + READ_ONLY
 )
 async def get_challenge(challenge_id: int):
     client = await _get_client()
@@ -125,7 +132,7 @@ async def get_challenge(challenge_id: int):
     "Who solved a challenge and when: solve_count, first_blood and recent_solves "
     "(newest first, up to `limit`, default 10; 0 or null for all). Useful to spot "
     "challenges others find solvable, or ones that were just fixed. Unavailable "
-    "when the organizers hide scores or accounts."
+    "when the organizers hide scores or accounts." + READ_ONLY
 )
 async def get_challenge_solves(challenge_id: int, limit: int | None = 10):
     client = await _get_client()
@@ -138,6 +145,7 @@ async def get_challenge_solves(challenge_id: int, limit: int | None = 10):
     "submitted. Check it before guessing on a challenge with limited attempts so a "
     "wrong flag is not sent twice. Returns enabled=false when the organizers have "
     "not enabled viewing your own submissions. CTFd caches it for up to 60 seconds."
+    + READ_ONLY
 )
 async def get_user_private_submissions(challenge_id: int, limit: int | None = 20):
     client = await _get_client()
@@ -149,7 +157,7 @@ async def get_user_private_submissions(challenge_id: int, limit: int | None = 20
     "available, unlocked, state and content. Some events publish solutions to "
     "everyone, some only after you solve the challenge. CTFd sends the content only "
     "after the user unlocks the solution in the CTFd UI (free, but recorded); this "
-    "tool never unlocks it."
+    "tool never unlocks it." + READ_ONLY
 )
 async def get_challenge_solution(challenge_id: int):
     client = await _get_client()
@@ -159,7 +167,7 @@ async def get_challenge_solution(challenge_id: int):
 @_ctfd_tool(
     "Get the hints you have already unlocked for a challenge, with their content, "
     "plus the locked ones (id, title, cost). Never unlocks anything: unlocking can "
-    "cost points, so the user does it in the CTFd UI."
+    "cost points, so the user does it in the CTFd UI." + READ_ONLY
 )
 async def get_challenge_hints(challenge_id: int):
     client = await _get_client()
@@ -169,7 +177,7 @@ async def get_challenge_hints(challenge_id: int):
 @_ctfd_tool(
     "Get one hint by hint ID: title, cost, challenge_id, unlocked, and content when "
     "unlocked. A hint that needs other hints unlocked first returns unlocked=false "
-    "with CTFd's message. Never unlocks anything."
+    "with CTFd's message. Never unlocks anything." + READ_ONLY
 )
 async def get_hint(hint_id: int):
     client = await _get_client()
@@ -181,6 +189,7 @@ async def get_hint(hint_id: int):
     "correct, incorrect, already_solved, partial, or a refusal such as paused, "
     "ratelimited (too fast, or no tries remaining: stop guessing) and forbidden "
     "(e.g. the CTF has ended). Check attempts_remaining in get_challenge first."
+    " Submits the flag: every call counts as an attempt and is never retried."
 )
 async def post_challenge_attempt(challenge_id: int, flag: str):
     client = await _get_client()
@@ -192,7 +201,7 @@ async def post_challenge_attempt(challenge_id: int, flag: str):
     "session still valid). Returns status ok / auth_failed / unreachable / error / "
     "config_error with the CTFd URL, auth method and username. With a token, also "
     "lists the account's token expiry dates and adds token_warning when the token "
-    "expires within 3 days. Never returns secrets."
+    "expires within 3 days. Never returns secrets." + READ_ONLY
 )
 async def check_auth():
     try:
@@ -207,7 +216,7 @@ async def check_auth():
     "Returns the top `limit` entries (default 10; 0 or null for all) plus the total count. "
     "Your own row (your team's in team mode) is marked me=true and returned as `me`; "
     "if you are outside the top `limit`, `around_me` lists you with `neighbors` rows "
-    "above and below (default 2)."
+    "above and below (default 2)." + READ_ONLY
 )
 async def get_scoreboard_list(limit: int | None = 10, neighbors: int = 2):
     client = await _get_client()
@@ -218,7 +227,7 @@ async def get_scoreboard_list(limit: int | None = 10, neighbors: int = 2):
     "The top `count` accounts (default 10, max 50) with their solve timelines: "
     "solve_count, last_solve and the `recent` latest solves (default 3) with "
     "challenge names, to see what the leaders are solving right now. Your own row "
-    "is marked me=true. Optional bracket_id limits it to one bracket."
+    "is marked me=true. Optional bracket_id limits it to one bracket." + READ_ONLY
 )
 async def get_scoreboard_detail(
     count: int = 10, recent: int = 3, bracket_id: int | None = None
@@ -231,7 +240,7 @@ async def get_scoreboard_detail(
 
 @_ctfd_tool(
     "Get your own score, place and solved challenges with a per-category count. "
-    "In team mode, score, place and solves are the team's."
+    "In team mode, score, place and solves are the team's." + READ_ONLY
 )
 async def my_progress():
     client = await _get_client()
@@ -241,7 +250,7 @@ async def my_progress():
 @_ctfd_tool(
     "Get organizer announcements (challenge fixes, flag-format changes, free hints), "
     "newest first, up to `limit` (default 20; 0 or null for all). Pass the returned "
-    "`latest_id` as `since_id` next time to get only new ones."
+    "`latest_id` as `since_id` next time to get only new ones." + READ_ONLY
 )
 async def get_notification_list(since_id: int | None = None, limit: int | None = 20):
     client = await _get_client()
@@ -281,6 +290,7 @@ async def fetch_new_challenges(start_instance: bool = True):
     "challenge's per-player instance (reusing one already running for it, never "
     "stopping one for another challenge) and puts the connection details in "
     "problem.md; pass start_instance=false to skip. Returns the local paths."
+    " Writes only inside CTFD_DOWNLOAD_DIR; never submits flags or stops instances."
 )
 async def download_challenge(
     challenge_id: int | None = None,
@@ -298,6 +308,7 @@ async def download_challenge(
     "picked from the challenge type) and return its status: running, "
     "connection_info, remaining_seconds / expires_at. Plugins usually allow one "
     "instance at a time and about one request per minute."
+    " Starts an instance; this server never stops another one to make room."
 )
 async def start_container(challenge_id: int):
     client = await _get_client()
@@ -307,7 +318,7 @@ async def start_container(challenge_id: int):
 @_ctfd_tool(
     "Status of your instance for a challenge: running, connection_info, "
     "remaining_seconds and expires_at (k8s: expires_at and extend_available). Says "
-    "so when your running instance belongs to another challenge."
+    "so when your running instance belongs to another challenge." + READ_ONLY
 )
 async def get_container_status(challenge_id: int):
     client = await _get_client()
@@ -329,6 +340,7 @@ async def get_active_instances():
     "Extend (renew) your instance's time for a challenge and return its new status. "
     "Supported for ctfd-whale and ctfd-owl; the plugins cap the number of renewals. "
     "Not supported for k8s instances."
+    " Changes only the instance's expiry; never starts or stops one."
 )
 async def extend_container(challenge_id: int):
     client = await _get_client()
@@ -338,6 +350,7 @@ async def extend_container(challenge_id: int):
 @_ctfd_tool(
     "Stop your instance for a challenge (by challenge_id). container_id is only "
     "needed for the legacy /api/v1/containers plugin."
+    " Stops (destroys) the instance, losing its state; never starts one."
 )
 async def stop_container(
     challenge_id: int | None = None, container_id: int | None = None

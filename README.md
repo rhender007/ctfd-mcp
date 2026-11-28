@@ -236,6 +236,8 @@ For `dynamic_docker`, the whale routes are tried in the order above (the one tha
 
 Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd API docs](https://docs.ctfd.io/docs/api/redoc/). The others combine several endpoints or call plugin endpoints, so they keep descriptive names.
 
+Every `get_*` tool, plus `check_auth` and `my_progress`, is read-only: it never downloads or writes files, submits flags, unlocks hints, or starts, extends or stops instances, and its description says so. Only `post_challenge_attempt`, `download_challenge`, `fetch_new_challenges` and the `start_`/`extend_`/`stop_container` tools change anything; their descriptions say what they change and what they never do.
+
 | Tool | CTFd API |
 |---|---|
 | `get_challenge_list` | `GET /api/v1/challenges` |
