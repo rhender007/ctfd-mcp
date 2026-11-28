@@ -1,0 +1,470 @@
+"""Auth flows: token/session/password, CSRF, login redirects and check_auth."""
+
+import json
+
+import httpx
+import pytest
+from support import run
+
+from ctfd_mcp.config import Config
+from ctfd_mcp.ctfd_client import AuthError
+
+
+def test_user_agent_header_custom(make_client):
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        assert request.headers.get("User-Agent") == "custom-agent/1.0"
+        if request.url.path == "/api/v1/challenges/123":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {
+                        "id": 123,
+                        "name": "Example",
+                        "category": "misc",
+                        "value": 100,
+                        "description": "<p>hi</p>",
+                        "type": "standard",
+                        "tags": [],
+                        "files": [],
+                    },
+                },
+            )
+        return httpx.Response(404, json={"success": False, "message": "not found"})
+
+    transport = httpx.MockTransport(handler)
+    cfg = Config(
+        base_url="https://ctfd.example.com",
+        token="test-token",
+        user_agent="custom-agent/1.0",
+    )
+    client = make_client(transport, config=cfg)
+    try:
+        detail = run(client.get_challenge(123))
+        assert detail.get("id") == 123
+    finally:
+        run(client.aclose())
+
+    assert calls == ["/api/v1/challenges/123"]
+
+
+def test_token_auth_headers_and_no_csrf(make_client):
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        assert request.headers.get("Authorization") == "Token test-token"
+        assert request.headers.get("Content-Type") == "application/json"
+        assert request.headers.get("CSRF-Token") is None
+
+        if request.url.path == "/api/v1/challenges/123":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {
+                        "id": 123,
+                        "name": "Example",
+                        "category": "misc",
+                        "value": 100,
+                        "description": "<p>hi</p>",
+                        "type": "standard",
+                        "tags": [],
+                        "files": [],
+                    },
+                },
+            )
+
+        if request.url.path == "/api/v1/challenges/attempt":
+            body = json.loads(request.content.decode("utf-8"))
+            assert body["challenge_id"] == 123
+            assert body["submission"] == "flag{test}"
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {"status": "correct", "message": "ok"},
+                },
+            )
+
+        return httpx.Response(404, json={"success": False, "message": "not found"})
+
+    transport = httpx.MockTransport(handler)
+    client = make_client(transport)
+    try:
+        detail = run(client.get_challenge(123))
+        assert detail.get("id") == 123
+        result = run(client.submit_flag(123, "flag{test}"))
+        assert result.get("status") == "correct"
+    finally:
+        run(client.aclose())
+
+    paths = [p for _, p in calls]
+    assert paths == ["/api/v1/challenges/123", "/api/v1/challenges/attempt"]
+
+
+def test_session_cookie_csrf_refresh_on_403(make_client):
+    calls: list[tuple[str, str, str | None]] = []
+    state = {"refreshed": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(
+            (request.method, request.url.path, request.headers.get("CSRF-Token"))
+        )
+        if request.url.path == "/api/v1/csrf_token":
+            state["refreshed"] += 1
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {"csrf_token": f"api-token-{state['refreshed']}"},
+                },
+            )
+        if request.url.path == "/challenges":
+            html = (
+                '<input type="hidden" name="nonce" '
+                f'value="page-nonce-{state["refreshed"]}">'  # noqa: E501
+            )
+            return httpx.Response(200, text=html, headers={"Content-Type": "text/html"})
+        if request.url.path == "/api/v1/challenges/attempt":
+            if request.headers.get("CSRF-Token") != "page-nonce-1":
+                return httpx.Response(403, json={"success": False, "message": "CSRF"})
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {"status": "correct", "message": "ok"},
+                },
+            )
+        return httpx.Response(404, json={"success": False, "message": "not found"})
+
+    transport = httpx.MockTransport(handler)
+    cfg = Config(base_url="https://ctfd.example.com", session_cookie="session")
+    client = make_client(transport, config=cfg)
+    client._csrf_token = "stale"
+    try:
+        result = run(client.submit_flag(1, "flag{test}"))
+        assert result.get("status") == "correct"
+    finally:
+        run(client.aclose())
+
+    post_tokens = [t for m, p, t in calls if m == "POST" and p.endswith("/attempt")]
+    assert post_tokens[0] == "stale"
+    assert post_tokens[-1] == "page-nonce-1"
+
+
+def test_session_cookie_fetches_csrf_token(make_client):
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/api/v1/csrf_token":
+            return httpx.Response(
+                200,
+                json={"success": True, "data": {"csrf_token": "api-token"}},
+            )
+        if request.url.path == "/challenges":
+            html = '<input type="hidden" name="nonce" value="page-nonce">'
+            return httpx.Response(200, text=html, headers={"Content-Type": "text/html"})
+        if request.url.path == "/api/v1/challenges/attempt":
+            assert request.headers.get("CSRF-Token") == "page-nonce"
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {"status": "correct", "message": "ok"},
+                },
+            )
+        return httpx.Response(404, json={"success": False, "message": "not found"})
+
+    transport = httpx.MockTransport(handler)
+    cfg = Config(base_url="https://ctfd.example.com", session_cookie="session")
+    client = make_client(transport, config=cfg)
+    try:
+        result = run(client.submit_flag(1, "flag{test}"))
+        assert result.get("status") == "correct"
+    finally:
+        run(client.aclose())
+
+    assert "/api/v1/csrf_token" in calls
+    assert "/challenges" in calls
+    assert calls[-1] == "/api/v1/challenges/attempt"
+
+
+def test_check_auth_ok_with_token(make_client):
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        assert request.headers.get("Authorization") == "Token test-token"
+        # CTFd only honors token auth on requests with a JSON content type.
+        assert request.headers.get("Content-Type") == "application/json"
+        if request.url.path == "/api/v1/users/me":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {"id": 10, "name": "alice", "team_id": 7, "score": 100},
+                },
+            )
+        return httpx.Response(404, json={"success": False})
+
+    client = make_client(httpx.MockTransport(handler))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert calls == ["/api/v1/users/me"]
+    assert result == {
+        "ctfd_url": "https://ctfd.example.com",
+        "auth_method": "token",
+        "status": "ok",
+        "user": {"id": 10, "name": "alice"},
+        "team_id": 7,
+    }
+    assert "test-token" not in json.dumps(result)
+
+
+def test_check_auth_invalid_token(make_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="<h1>Unauthorized</h1>")
+
+    client = make_client(httpx.MockTransport(handler))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert result["status"] == "auth_failed"
+    assert "Unauthorized" in result["message"]
+    assert "test-token" not in json.dumps(result)
+
+
+def test_check_auth_expired_token(make_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            401, text="<h1>Unauthorized</h1><p>Your access token has expired</p>"
+        )
+
+    client = make_client(httpx.MockTransport(handler))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert result["status"] == "auth_failed"
+    assert "expired" in result["message"]
+    assert "Access Tokens" in result["message"]
+
+
+def test_expired_token_message_on_other_tools(make_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="Your access token has expired")
+
+    client = make_client(httpx.MockTransport(handler))
+    try:
+        with pytest.raises(AuthError, match="expired"):
+            run(client.get_challenge(1))
+    finally:
+        run(client.aclose())
+
+
+def test_check_auth_expired_session_does_not_follow_login_redirect(make_client):
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/api/v1/users/me":
+            return httpx.Response(
+                302, headers={"Location": "/login?next=%2Fapi%2Fv1%2Fusers%2Fme"}
+            )
+        if request.url.path == "/login":
+            return httpx.Response(200, text="<html>login</html>")
+        return httpx.Response(404)
+
+    cfg = Config(base_url="https://ctfd.example.com", session_cookie="stale-cookie")
+    client = make_client(httpx.MockTransport(handler), config=cfg)
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert calls == ["/api/v1/users/me"]
+    assert result["auth_method"] == "session"
+    assert result["status"] == "auth_failed"
+    assert "/login" in result["message"]
+    assert "stale-cookie" not in json.dumps(result)
+
+
+def test_check_auth_wrong_password(make_client):
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path == "/login":
+            # CTFd re-renders the login page with HTTP 200 on a bad password.
+            return httpx.Response(
+                200, text='<form><input name="nonce" value="n1"></form>'
+            )
+        if request.url.path == "/api/v1/users/me":
+            return httpx.Response(302, headers={"Location": "/login"})
+        return httpx.Response(200, json={"success": True, "data": {}})
+
+    cfg = Config(
+        base_url="https://ctfd.example.com", username="alice", password="hunter2"
+    )
+    client = make_client(httpx.MockTransport(handler), config=cfg)
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert ("POST", "/login") in calls
+    assert result["auth_method"] == "password"
+    assert result["status"] == "auth_failed"
+    assert "rejected the username or password" in result["message"]
+    assert "hunter2" not in json.dumps(result)
+
+
+def test_check_auth_unreachable(make_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    client = make_client(httpx.MockTransport(handler))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert result["status"] == "unreachable"
+    assert "ConnectError" in result["message"]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(
+            200, text="<html>not ctfd</html>", headers={"Content-Type": "text/html"}
+        ),
+        httpx.Response(200, json={"success": True, "data": {}}),
+        httpx.Response(404, json={"success": False}),
+    ],
+    ids=["html-page", "no-user-record", "not-found"],
+)
+def test_check_auth_wrong_url_reports_error(make_client, response):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return response
+
+    client = make_client(httpx.MockTransport(handler))
+    try:
+        result = run(client.check_auth())
+    finally:
+        run(client.aclose())
+
+    assert result["status"] == "error"
+    assert "CTFD_URL" in result["message"]
+
+
+def _login_handler(calls: list, login_ok: bool, api_responses: list[httpx.Response]):
+    """Fake CTFd login flow. api_responses are served in order for /api/v1/challenges."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        path = request.url.path
+        if path == "/login" and request.method == "GET":
+            return httpx.Response(200, text='<input name="nonce" value="n1">')
+        if path == "/login" and request.method == "POST":
+            if login_ok:
+                return httpx.Response(302, headers={"Location": "/challenges"})
+            return httpx.Response(200, text="Your username or password is incorrect")
+        if path == "/challenges":
+            return httpx.Response(200, text='<input name="nonce" value="n2">')
+        if path == "/api/v1/csrf_token":
+            return httpx.Response(
+                200, json={"success": True, "data": {"csrf_token": "c1"}}
+            )
+        if path == "/api/v1/challenges":
+            return api_responses.pop(0)
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+PASSWORD_CONFIG = Config(
+    base_url="https://ctfd.example.com", username="alice", password="hunter2"
+)
+
+
+CHALLENGES_OK = httpx.Response(
+    200, json={"success": True, "data": [{"id": 1, "name": "A", "category": "web"}]}
+)
+
+
+def test_password_login_success(make_client):
+    calls: list = []
+    transport = _login_handler(calls, login_ok=True, api_responses=[CHALLENGES_OK])
+    client = make_client(transport, config=PASSWORD_CONFIG)
+    try:
+        result = run(client.list_challenges())
+    finally:
+        run(client.aclose())
+
+    assert [c["id"] for c in result] == [1]
+    assert calls.count(("POST", "/login")) == 1
+
+
+def test_password_login_wrong_password_raises_clear_error(make_client):
+    calls: list = []
+    transport = _login_handler(calls, login_ok=False, api_responses=[])
+    client = make_client(transport, config=PASSWORD_CONFIG)
+    try:
+        with pytest.raises(AuthError, match="rejected the username or password"):
+            run(client.list_challenges())
+    finally:
+        run(client.aclose())
+
+    assert ("GET", "/api/v1/challenges") not in calls
+
+
+def test_password_mode_relogs_in_when_session_expires(make_client):
+    calls: list = []
+    expired = httpx.Response(
+        302, headers={"Location": "/login?next=/api/v1/challenges"}
+    )
+    transport = _login_handler(
+        calls, login_ok=True, api_responses=[expired, CHALLENGES_OK]
+    )
+    client = make_client(transport, config=PASSWORD_CONFIG)
+    try:
+        result = run(client.list_challenges())
+    finally:
+        run(client.aclose())
+
+    assert [c["id"] for c in result] == [1]
+    assert calls.count(("POST", "/login")) == 2
+
+
+def test_expired_session_reports_login_redirect(make_client):
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/api/v1/challenges":
+            return httpx.Response(
+                302, headers={"Location": "/login?next=%2Fchallenges"}
+            )
+        if request.url.path == "/login":
+            return httpx.Response(200, text="<html>login form</html>")
+        return httpx.Response(404)
+
+    cfg = Config(base_url="https://ctfd.example.com", session_cookie="stale")
+    client = make_client(httpx.MockTransport(handler), config=cfg)
+    try:
+        with pytest.raises(AuthError, match="login page"):
+            run(client.list_challenges())
+    finally:
+        run(client.aclose())

@@ -29,6 +29,31 @@ uv run pytest
 
 All tests are offline: CTFd responses are mocked with `httpx.MockTransport`, so no `CTFD_URL` or credentials are needed. New tools should get tests in the same style, covering success, auth failures and error mapping in `ctfd_mcp.server`.
 
+Tests are grouped by area:
+
+| File | Covers |
+|---|---|
+| `tests/conftest.py` | `base_config` and `make_client` fixtures (a client on a mock transport, GET retries without delays) |
+| `tests/support.py` | `run()` helper for calling async code |
+| `tests/test_auth.py` | token/session/password auth, CSRF, login redirects, `check_auth` |
+| `tests/test_challenges.py` | challenge list/details (attempts, hints), flag submission |
+| `tests/test_scoreboard.py` | scoreboard (your position), `my_progress` |
+| `tests/test_containers.py` | ctfd-whale, ctfd-owl and k8s instances |
+| `tests/test_http.py` | error mapping, trimmed error bodies, GET retries |
+| `tests/test_server.py` | MCP tool wrappers, error formatting, the challenge resource |
+| `tests/test_config.py` | environment/config loading |
+
+## Code layout
+
+| Module | Contents |
+|---|---|
+| `ctfd_mcp/server.py` | MCP tools and resources (FastMCP) |
+| `ctfd_mcp/ctfd_client.py` | `CTFdClient`: auth, requests and the challenge/scoreboard API |
+| `ctfd_mcp/containers.py` | instance backends, mixed into `CTFdClient` |
+| `ctfd_mcp/responses.py` | reading and classifying CTFd responses (`_raise_for_status`, ...) |
+| `ctfd_mcp/errors.py` | exceptions |
+| `ctfd_mcp/config.py` | environment/config loading |
+
 ## Pre-commit
 
 ```bash
