@@ -894,10 +894,7 @@ class CTFdClient:
         await self._ensure_login()
 
         method_upper = method.upper()
-        if (
-            method_upper in {"POST", "PUT", "PATCH", "DELETE"}
-            and self._csrf_required()
-        ):
+        if method_upper in {"POST", "PUT", "PATCH", "DELETE"} and self._csrf_required():
             await self._ensure_csrf_token()
 
         headers = kwargs.setdefault("headers", {})

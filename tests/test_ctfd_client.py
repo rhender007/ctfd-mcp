@@ -1,5 +1,6 @@
 import asyncio
 import json
+
 import httpx
 import pytest
 
@@ -244,7 +245,10 @@ def test_html_to_text_and_nonce_parsing(base_config):
     assert _html_to_text("<p>Hello</p><div>World</div>") == "Hello\nWorld"
     client = CTFdClient(base_config, timeout=None)
     try:
-        assert client._extract_nonce('<input type="hidden" name="nonce" value="abc">') == "abc"
+        assert (
+            client._extract_nonce('<input type="hidden" name="nonce" value="abc">')
+            == "abc"
+        )
         assert client._extract_nonce("var config = {'csrfNonce': \"def\"};") == "def"
     finally:
         run(client.aclose())
@@ -335,7 +339,9 @@ def test_redirect_error(make_client):
 def test_non_json_response(make_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/v1/challenges/123":
-            return httpx.Response(200, text="<html>nope</html>", headers={"Content-Type": "text/html"})
+            return httpx.Response(
+                200, text="<html>nope</html>", headers={"Content-Type": "text/html"}
+            )
         return httpx.Response(404, json={"success": False})
 
     transport = httpx.MockTransport(handler)
@@ -388,11 +394,22 @@ def test_owl_container_flow(make_client):
         if request.url.path == "/api/v1/challenges/1":
             return httpx.Response(
                 200,
-                json={"success": True, "data": {"id": 1, "type": "dynamic_check_docker"}},
+                json={
+                    "success": True,
+                    "data": {"id": 1, "type": "dynamic_check_docker"},
+                },
             )
-        if request.url.path == "/plugins/ctfd-owl/container" and request.method == "POST":
-            return httpx.Response(200, json={"success": True, "data": {"success": True}})
-        if request.url.path == "/plugins/ctfd-owl/container" and request.method == "GET":
+        if (
+            request.url.path == "/plugins/ctfd-owl/container"
+            and request.method == "POST"
+        ):
+            return httpx.Response(
+                200, json={"success": True, "data": {"success": True}}
+            )
+        if (
+            request.url.path == "/plugins/ctfd-owl/container"
+            and request.method == "GET"
+        ):
             return httpx.Response(
                 200,
                 json={
@@ -405,7 +422,10 @@ def test_owl_container_flow(make_client):
                     },
                 },
             )
-        if request.url.path == "/plugins/ctfd-owl/container" and request.method == "DELETE":
+        if (
+            request.url.path == "/plugins/ctfd-owl/container"
+            and request.method == "DELETE"
+        ):
             return httpx.Response(
                 200,
                 json={"success": True, "data": {"status": "stopped", "message": "ok"}},

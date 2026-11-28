@@ -6,7 +6,6 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-
 DEFAULT_USER_AGENT = "ctfd-mcp/0.1 (+https://github.com/)"
 
 
