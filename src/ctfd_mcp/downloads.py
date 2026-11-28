@@ -519,6 +519,89 @@ class DownloadMixin:
             if c.get("id") is not None
         }
 
+    async def local_download_status(self) -> tuple[EventInfo, Path, dict[str, Any]]:
+        """The event, its folder and the downloaded challenges ({id: entry}). Reads only."""
+        event, event_dir = await self._event_workspace()
+        state = _load_state(event_dir / STATE_FILE, event)
+        return event, event_dir, state
+
+    async def get_new_challenges(self) -> dict[str, Any]:
+        """
+        Unlocked challenges you have not downloaded yet, compared with the
+        event's download state. Each is flagged `new` (not in the challenge list
+        at the last download) and `newly_unlocked` (locked then). Read-only:
+        never downloads, writes files or starts instances.
+        """
+        challenges = await self.get_challenge_list()
+        event, event_dir, state = await self.local_download_status()
+        downloaded = state["challenges"]
+        seen = state.get("catalog")
+        not_downloaded, locked = [], []
+        for c in challenges:
+            key = str(c.get("id"))
+            if c.get("locked"):
+                locked.append({k: c.get(k) for k in ("id", "name", "category")})
+                continue
+            if key in downloaded:
+                continue
+            entry = {
+                k: c.get(k)
+                for k in ("id", "name", "category", "value", "solves", "solved", "type")
+            }
+            if isinstance(seen, dict):
+                previous = seen.get(key)
+                entry["new"] = previous is None
+                entry["newly_unlocked"] = bool(previous and previous.get("locked"))
+            not_downloaded.append(entry)
+        return {
+            "event": {"name": event.name, "id": event.id, "url": event.url},
+            "event_folder": str(event_dir),
+            "downloaded": len(downloaded),
+            "not_downloaded": not_downloaded,
+            "locked": locked,
+            "first_check": not isinstance(seen, dict),
+        }
+
+    async def fetch_new_challenges(self, start_instance: bool = True) -> dict[str, Any]:
+        """
+        Download every unlocked challenge not downloaded yet (see
+        get_new_challenges), one at a time, like download_challenge. Instances
+        are started for the unsolved ones unless start_instance is false;
+        plugins usually allow one at a time, so later ones report why theirs did
+        not start. Never re-downloads, submits flags or stops instances.
+        """
+        async with self._downloads_lock():
+            listing = await self.get_new_challenges()
+            results = []
+            for c in listing["not_downloaded"]:
+                summary = {k: c.get(k) for k in ("id", "name", "category")}
+                try:
+                    done = await self._download_one(
+                        c["id"], None, start_instance and not c.get("solved")
+                    )
+                except CTFdClientError as exc:
+                    results.append({**summary, "error": str(exc)})
+                    continue
+                summary["folder"] = done["folder"]
+                summary["files"] = len(done["files"])
+                failed = [
+                    f["name"]
+                    for f in done["files"]
+                    if f.get("status") in ("failed", "skipped")
+                ]
+                if failed:
+                    summary["files_not_downloaded"] = failed
+                if "instance" in done:
+                    summary["instance"] = done["instance"]
+                results.append(summary)
+            return {
+                "event": listing["event"],
+                "event_folder": listing["event_folder"],
+                "downloaded": results,
+                "already_downloaded": listing["downloaded"],
+                "locked": listing["locked"],
+            }
+
     async def download_challenge(
         self,
         challenge_id: int | None = None,

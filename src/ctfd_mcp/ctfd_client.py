@@ -234,7 +234,10 @@ class CTFdClient(ContainerMixin, DownloadMixin):
         return bool(self.config.session_cookie or self._has_logged_in)
 
     async def get_challenge_list(
-        self, category: str | None = None, only_unsolved: bool = False
+        self,
+        category: str | None = None,
+        only_unsolved: bool = False,
+        include_local: bool = False,
     ) -> list[dict[str, Any]]:
         """
         List challenges the user can see, optionally filtered by category and solve state.
@@ -271,6 +274,13 @@ class CTFdClient(ContainerMixin, DownloadMixin):
                     "tags": item.get("tags") or [],
                 }
             )
+        if include_local:
+            # Whether each one is in the local workspace (see download_challenge).
+            _, event_dir, state = await self.local_download_status()
+            for entry in normalized:
+                local = state["challenges"].get(str(entry["id"]))
+                entry["downloaded"] = bool(local)
+                entry["folder"] = str(event_dir / local["folder"]) if local else None
         return normalized
 
     async def get_challenge(self, challenge_id: int) -> dict[str, Any]:

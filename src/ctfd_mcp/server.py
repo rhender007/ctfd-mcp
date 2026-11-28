@@ -107,7 +107,7 @@ def _ctfd_tool(description: str):
 async def get_challenge_list(category: str | None = None, only_unsolved: bool = False):
     client = await _get_client()
     return await client.get_challenge_list(
-        category=category, only_unsolved=only_unsolved
+        category=category, only_unsolved=only_unsolved, include_local=True
     )
 
 
@@ -246,6 +246,29 @@ async def my_progress():
 async def get_notification_list(since_id: int | None = None, limit: int | None = 20):
     client = await _get_client()
     return await client.get_notification_list(since_id=since_id, limit=limit)
+
+
+@_ctfd_tool(
+    "List the unlocked challenges you have not downloaded yet (compared with the "
+    "event's download state), each flagged new (appeared since the last download) "
+    "and newly_unlocked, plus the still-locked ones. Read-only: never downloads, "
+    "writes files, submits flags or starts/stops instances."
+)
+async def get_new_challenges():
+    client = await _get_client()
+    return await client.get_new_challenges()
+
+
+@_ctfd_tool(
+    "Download every unlocked challenge you have not downloaded yet, one at a time, "
+    "exactly like download_challenge (problem.md, files/, README index), and start "
+    "the instance for each unsolved one unless start_instance=false. Plugins usually "
+    "allow one instance at a time, so later challenges report why theirs did not "
+    "start. Never re-downloads, submits flags or stops instances."
+)
+async def fetch_new_challenges(start_instance: bool = True):
+    client = await _get_client()
+    return await client.fetch_new_challenges(start_instance=start_instance)
 
 
 @_ctfd_tool(

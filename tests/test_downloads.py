@@ -10,7 +10,11 @@ from support import run
 from ctfd_mcp.config import Config
 from ctfd_mcp.ctfd_client import CTFdClientError, NotFoundError
 from ctfd_mcp.downloads import safe_component
-from ctfd_mcp.server import download_challenge
+from ctfd_mcp.server import (
+    download_challenge,
+    fetch_new_challenges,
+    get_new_challenges,
+)
 
 BASE = "https://ctfd.example.com"
 
@@ -45,7 +49,15 @@ LIST = [
 class FakeCTFd:
     """Serves the page title, the challenge list/details and attachment bytes."""
 
-    def __init__(self, challenges=None, files=None, title="MCP Test CTF", plugin=None):
+    def __init__(
+        self,
+        challenges=None,
+        files=None,
+        title="MCP Test CTF",
+        plugin=None,
+        listing=None,
+    ):
+        self.listing = listing if listing is not None else LIST
         # plugin: (method, path) -> list of (status, json), served in order.
         self.plugin = {k: list(v) for k, v in (plugin or {}).items()}
         self.challenges = {c["id"]: c for c in (challenges or [WARMUP])}
@@ -63,7 +75,7 @@ class FakeCTFd:
                 return httpx.Response(500, text="boom")
             return httpx.Response(200, text=f"<html><title>{self.title}</title></html>")
         if path == "/api/v1/challenges":
-            return httpx.Response(200, json={"success": True, "data": LIST})
+            return httpx.Response(200, json={"success": True, "data": self.listing})
         if path.startswith("/api/v1/challenges/"):
             cid = int(path.rsplit("/", 1)[-1])
             if cid in self.challenges:
@@ -543,3 +555,166 @@ def test_parallel_downloads_keep_every_index_entry(make_client, tmp_path):
     assert set(state["challenges"]) == {"1", "9"}
     readme = (event_dir / "README.md").read_text()
     assert "[Warm Up]" in readme and "[Second]" in readme
+
+
+# --- get_new_challenges / fetch_new_challenges / download status ----------------
+
+SOLVED_BOX = {**DOCKER, "id": 21, "name": "Old Box", "solved_by_me": True}
+LOCKED = {"id": 4, "name": "???", "category": "???", "type": "hidden", "solves": None}
+
+
+def _list_entry(c):
+    return {
+        "id": c["id"],
+        "name": c["name"],
+        "category": c["category"],
+        "type": c["type"],
+        "value": c["value"],
+        "solves": c["solves"],
+        "solved_by_me": c.get("solved_by_me", False),
+    }
+
+
+def test_new_challenges_first_check_is_read_only(make_downloader, tmp_path):
+    fake = FakeCTFd(listing=[_list_entry(WARMUP), LOCKED])
+    client = make_downloader(fake)
+    try:
+        result = run(client.get_new_challenges())
+    finally:
+        run(client.aclose())
+
+    assert result["first_check"] is True
+    assert result["downloaded"] == 0
+    assert [c["id"] for c in result["not_downloaded"]] == [1]
+    assert "new" not in result["not_downloaded"][0]  # nothing to compare with yet
+    assert result["locked"] == [{"id": 4, "name": "???", "category": "???"}]
+    assert list(tmp_path.iterdir()) == []  # nothing written
+    assert not [c for c in fake.calls if c[0] != "GET"]
+
+
+def test_new_challenges_flags_new_and_newly_unlocked(make_downloader):
+    stage2 = {**WARMUP, "id": 4, "name": "Stage 2", "files": []}
+    fake = FakeCTFd(challenges=[WARMUP, stage2], listing=[_list_entry(WARMUP), LOCKED])
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)
+
+    # Later: Stage 2 unlocks and a brand-new challenge is released.
+    fresh = {**WARMUP, "id": 30, "name": "Fresh", "files": []}
+    fake.listing = [_list_entry(WARMUP), _list_entry(stage2), _list_entry(fresh)]
+    client = make_downloader(fake)
+    try:
+        result = run(client.get_new_challenges())
+    finally:
+        run(client.aclose())
+
+    assert result["first_check"] is False
+    assert result["downloaded"] == 1
+    flags = {c["id"]: (c["new"], c["newly_unlocked"]) for c in result["not_downloaded"]}
+    assert flags == {4: (False, True), 30: (True, False)}
+    assert result["locked"] == []
+
+
+def test_fetch_new_downloads_all_and_starts_unsolved_instances(
+    make_downloader, tmp_path
+):
+    fake = FakeCTFd(
+        challenges=[WARMUP, DOCKER, SOLVED_BOX],
+        listing=[
+            _list_entry(WARMUP),
+            _list_entry(DOCKER),
+            _list_entry(SOLVED_BOX),
+            LOCKED,
+        ],
+        plugin={
+            ("GET", WHALE): [IDLE, RUNNING],
+            ("POST", WHALE): [(200, {"success": True, "message": "Container created"})],
+        },
+    )
+    client = make_downloader(fake)
+    try:
+        result = run(client.fetch_new_challenges())
+        again = run(client.fetch_new_challenges())
+    finally:
+        run(client.aclose())
+
+    by_id = {r["id"]: r for r in result["downloaded"]}
+    assert set(by_id) == {1, 20, 21}
+    assert by_id[20]["instance"]["started"] is True  # unsolved: started
+    assert "instance" not in by_id[21]  # solved: left alone
+    assert "instance" not in by_id[1]  # no instance
+    assert fake.calls.count(("POST", WHALE)) == 1
+    assert result["locked"] == [{"id": 4, "name": "???", "category": "???"}]
+    assert (tmp_path / "MCP Test CTF" / "Pwn" / "Pwn Box" / "problem.md").exists()
+    assert again["downloaded"] == []  # nothing new the second time
+    assert again["already_downloaded"] == 3
+
+
+def test_fetch_new_without_starting_instances(make_downloader):
+    fake = FakeCTFd(
+        challenges=[DOCKER],
+        listing=[_list_entry(DOCKER)],
+        plugin={("GET", WHALE): [IDLE]},
+    )
+    client = make_downloader(fake)
+    try:
+        result = run(client.fetch_new_challenges(start_instance=False))
+    finally:
+        run(client.aclose())
+
+    assert "instance" not in result["downloaded"][0]
+    assert not [c for c in fake.calls if "ctfd-whale" in c[1]]
+
+
+def test_fetch_new_reports_a_failed_challenge_and_continues(make_downloader):
+    missing = {**WARMUP, "id": 40, "name": "Gone"}
+    fake = FakeCTFd(
+        challenges=[WARMUP], listing=[_list_entry(missing), _list_entry(WARMUP)]
+    )
+    client = make_downloader(fake)
+    try:
+        result = run(client.fetch_new_challenges(start_instance=False))
+    finally:
+        run(client.aclose())
+
+    by_id = {r["id"]: r for r in result["downloaded"]}
+    assert "error" in by_id[40]
+    assert by_id[1]["folder"].endswith("Warm Up")
+
+
+def test_challenge_list_shows_download_status(make_downloader, tmp_path):
+    fake = FakeCTFd(
+        challenges=[WARMUP], listing=[_list_entry(WARMUP), _list_entry(DOCKER)]
+    )
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)
+    client = make_downloader(fake)
+    try:
+        listed = run(client.get_challenge_list(include_local=True))
+        plain = run(client.get_challenge_list())
+    finally:
+        run(client.aclose())
+
+    status = {c["id"]: (c["downloaded"], c["folder"]) for c in listed}
+    assert status == {
+        1: (True, str(tmp_path / "MCP Test CTF" / "Web" / "Warm Up")),
+        20: (False, None),
+    }
+    assert "downloaded" not in plain[0]
+
+
+def test_new_challenge_tools(monkeypatch: pytest.MonkeyPatch):
+    seen: list = []
+
+    class StubClient:
+        async def get_new_challenges(self):
+            return {"not_downloaded": []}
+
+        async def fetch_new_challenges(self, start_instance=True):
+            seen.append(start_instance)
+            return {"downloaded": []}
+
+    async def stub():
+        return StubClient()
+
+    monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
+    assert run(get_new_challenges()) == {"not_downloaded": []}
+    assert run(fetch_new_challenges(start_instance=False)) == {"downloaded": []}
+    assert seen == [False]
