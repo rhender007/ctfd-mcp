@@ -111,6 +111,26 @@ async def challenge_details(challenge_id: int):
 
 
 @_ctfd_tool(
+    "Get the hints you have already unlocked for a challenge, with their content, "
+    "plus the locked ones (id, title, cost). Never unlocks anything: unlocking can "
+    "cost points, so the user does it in the CTFd UI."
+)
+async def unlocked_hints(challenge_id: int):
+    client = await _get_client()
+    return await client.get_unlocked_hints(challenge_id)
+
+
+@_ctfd_tool(
+    "Get one hint by hint ID: title, cost, challenge_id, unlocked, and content when "
+    "unlocked. A hint that needs other hints unlocked first returns unlocked=false "
+    "with CTFd's message. Never unlocks anything."
+)
+async def get_hint(hint_id: int):
+    client = await _get_client()
+    return await client.get_hint(hint_id)
+
+
+@_ctfd_tool(
     "Submit a flag for a challenge ID. Returns CTFd's status and message: "
     "correct, incorrect, already_solved, partial, or a refusal such as paused, "
     "ratelimited (too fast, or no tries remaining: stop guessing) and forbidden "

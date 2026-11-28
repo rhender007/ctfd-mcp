@@ -214,3 +214,17 @@ def test_flag_submission_is_never_retried(make_client):
         run(client.aclose())
 
     assert calls == [("POST", "/api/v1/challenges/attempt")]
+
+
+def test_validation_errors_dict_is_reported(make_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400, json={"success": False, "errors": {"challenge_id": ["Invalid id"]}}
+        )
+
+    client = make_client(httpx.MockTransport(handler))
+    try:
+        with pytest.raises(CTFdClientError, match="CTFd error 400: Invalid id"):
+            run(client.get_challenge(1))
+    finally:
+        run(client.aclose())

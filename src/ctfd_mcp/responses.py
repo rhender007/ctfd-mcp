@@ -67,16 +67,33 @@ def _json_body(response: httpx.Response) -> dict[str, Any] | None:
     return body if isinstance(body, dict) else None
 
 
+def _body_message(body: dict[str, Any]) -> str | None:
+    """
+    CTFd's explanation inside a JSON body: data.message, message, or the first
+    entry of an `errors` dict ({"errors": {"requirements": ["..."]}}).
+    """
+    data = body.get("data")
+    if isinstance(data, dict) and data.get("message"):
+        return str(data["message"])
+    if body.get("message"):
+        return str(body["message"])
+    errors = body.get("errors")
+    if isinstance(errors, dict):
+        for value in errors.values():
+            if isinstance(value, list) and value:
+                return str(value[0])
+            if isinstance(value, str) and value:
+                return value
+    return None
+
+
 def _json_message(response: httpx.Response) -> str | None:
     """CTFd's own explanation from a JSON error body, if it sent one."""
     body = _json_body(response)
     if body is None:
         return None
-    data = body.get("data")
-    message = (data.get("message") if isinstance(data, dict) else None) or body.get(
-        "message"
-    )
-    return _truncate(str(message), 300) if message else None
+    message = _body_message(body)
+    return _truncate(message, 300) if message else None
 
 
 def _said(message: str | None) -> str:
@@ -140,8 +157,9 @@ def _soft_status_payload(
     Turn CTFd's 403/429 flag-attempt answers into a normal payload.
 
     CTFd returns {"data": {"status": "paused" | "ratelimited" | ...}} with 403
-    or 429, and flask-restx turns abort(403, "CTF has ended") into
-    {"message": ...}. The bare-message form is only accepted when
+    or 429, flask-restx turns abort(403, "CTF has ended") into {"message": ...},
+    and some endpoints send {"errors": {...}}. The bare-message forms are only
+    accepted when
     `allow_message_only` is set, because a CSRF failure can look the same.
     Anything else (an HTML error page, say) returns None so the usual error
     handling applies.
@@ -154,9 +172,9 @@ def _soft_status_payload(
         payload: dict[str, Any] = {
             "data": {"status": data["status"], "message": data.get("message")}
         }
-    elif allow_message_only and body.get("message"):
+    elif allow_message_only and _body_message(body):
         status = "ratelimited" if response.status_code == 429 else "forbidden"
-        payload = {"data": {"status": status, "message": body["message"]}}
+        payload = {"data": {"status": status, "message": _body_message(body)}}
     else:
         return None
     retry_after = response.headers.get("Retry-After")

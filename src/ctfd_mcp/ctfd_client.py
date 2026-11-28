@@ -354,6 +354,46 @@ class CTFdClient(ContainerMixin):
             ]
         return result
 
+    async def get_hint(self, hint_id: int) -> dict[str, Any]:
+        """
+        Get one hint (GET /api/v1/hints/{hint_id}); `content` only if unlocked.
+
+        CTFd refuses hints whose prerequisite hints are still locked with a 403
+        and an explanation; that comes back as `unlocked: false` plus `message`.
+        Unlocking is left to the CTFd UI, since it can cost points.
+        """
+        payload = await self._request(
+            "GET", f"/api/v1/hints/{hint_id}", _soft_statuses=True
+        )
+        data = payload.get("data") or {}
+        if "id" not in data and data.get("status"):
+            return {"id": hint_id, "unlocked": False, "message": data.get("message")}
+        return {**_normalize_hint(data), "challenge_id": data.get("challenge_id")}
+
+    async def get_unlocked_hints(self, challenge_id: int) -> dict[str, Any]:
+        """
+        Unlocked hints of a challenge with their content, plus the locked ones
+        (id, title, cost) so you can decide what to unlock in the CTFd UI.
+
+        Reads the challenge itself: CTFd includes hint content there once a hint
+        is unlocked, while /challenges/{id}/hints is admin-only.
+        """
+        details = await self.get_challenge(challenge_id)
+        hints = details.get("hints") or []
+        return {
+            "challenge_id": challenge_id,
+            "unlocked": [
+                {key: h.get(key) for key in ("id", "title", "cost", "content")}
+                for h in hints
+                if h.get("unlocked")
+            ],
+            "locked": [
+                {key: h.get(key) for key in ("id", "title", "cost")}
+                for h in hints
+                if not h.get("unlocked")
+            ],
+        }
+
     async def get_notifications(
         self, since_id: int | None = None, limit: int | None = 20
     ) -> dict[str, Any]:
