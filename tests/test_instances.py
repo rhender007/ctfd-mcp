@@ -12,7 +12,11 @@ from ctfd_mcp.config import Config
 from ctfd_mcp.containers import instance_backend
 from ctfd_mcp.ctfd_client import CTFdClientError, ForbiddenError
 from ctfd_mcp.errors import NoInstanceError
-from ctfd_mcp.server import extend_container, get_container_status, stop_container
+from ctfd_mcp.server import (
+    check_challenge_instances,
+    extend_challenge_instances,
+    stop_challenge_instances,
+)
 
 FRANKLI = "/api/v1/plugins/ctfd-whale/container"
 GLZJIN = "/plugins/ctfd-whale/container"
@@ -87,7 +91,7 @@ RUNNING = (
 
 def test_whale_status_running(make_client):
     fake = FakeInstances({("GET", FRANKLI): [RUNNING]})
-    status = _run(_client(make_client, fake), lambda c: c.get_container_status(1))
+    status = _run(_client(make_client, fake), lambda c: c.check_challenge_instances(1))
 
     assert status["running"] is True
     assert status["backend"] == "ctfd-whale"
@@ -101,7 +105,7 @@ def test_whale_status_running(make_client):
 
 def test_whale_status_not_running(make_client):
     fake = FakeInstances({("GET", FRANKLI): [(200, {"success": True, "data": {}})]})
-    status = _run(_client(make_client, fake), lambda c: c.get_container_status(1))
+    status = _run(_client(make_client, fake), lambda c: c.check_challenge_instances(1))
 
     assert status == {
         "challenge_id": 1,
@@ -117,7 +121,7 @@ def test_whale_status_instance_of_another_challenge(make_client):
         "success": False,
     }
     fake = FakeInstances({("GET", FRANKLI): [(403, body)]})
-    status = _run(_client(make_client, fake), lambda c: c.get_container_status(1))
+    status = _run(_client(make_client, fake), lambda c: c.check_challenge_instances(1))
 
     assert status["running"] is False
     assert "not from this challenge" in status["message"]
@@ -132,7 +136,7 @@ def test_whale_start_returns_status_and_message(make_client):
             ("GET", FRANKLI): [IDLE, RUNNING],
         }
     )
-    status = _run(_client(make_client, fake), lambda c: c.start_container(1))
+    status = _run(_client(make_client, fake), lambda c: c.start_challenge_instances(1))
 
     assert status["running"] is True
     assert status["connection_info"] == "nc 10.0.0.5 31337"
@@ -154,9 +158,9 @@ def test_whale_extend_and_renewal_cap(make_client):
     )
     client = _client(make_client, fake)
     try:
-        renewed = run(client.extend_container(1))
+        renewed = run(client.extend_challenge_instances(1))
         with pytest.raises(ForbiddenError, match="Max renewal count exceed"):
-            run(client.extend_container(1))
+            run(client.extend_challenge_instances(1))
     finally:
         run(client.aclose())
 
@@ -168,7 +172,7 @@ def test_whale_rate_limit_is_reported(make_client):
     body = {"message": "Request Too Fast!", "success": False}
     fake = FakeInstances({("POST", FRANKLI): [(403, body)]})
     with pytest.raises(ForbiddenError, match="Request Too Fast"):
-        _run(_client(make_client, fake), lambda c: c.start_container(1))
+        _run(_client(make_client, fake), lambda c: c.start_challenge_instances(1))
 
 
 def test_whale_stop_by_challenge_id(make_client):
@@ -180,7 +184,7 @@ def test_whale_stop_by_challenge_id(make_client):
         }
     )
     result = _run(
-        _client(make_client, fake), lambda c: c.stop_container(challenge_id=1)
+        _client(make_client, fake), lambda c: c.stop_challenge_instances(challenge_id=1)
     )
 
     assert result == {
@@ -200,7 +204,7 @@ def test_session_login_sends_csrf_with_json_body(make_client):
     )
     client = _client(make_client, fake, token=None, session_cookie="s")
     client._csrf_token = "nonce-1"
-    _run(client, lambda c: c.start_container(1))
+    _run(client, lambda c: c.start_challenge_instances(1))
 
     post = fake.requested("POST", FRANKLI)[0]
     assert post.headers["CSRF-Token"] == "nonce-1"
@@ -229,8 +233,8 @@ def test_glzjin_whale_fallback_is_remembered(make_client):
     )
     client = _client(make_client, fake)
     try:
-        first = run(client.get_container_status(1))
-        second = run(client.get_container_status(1))
+        first = run(client.check_challenge_instances(1))
+        second = run(client.check_challenge_instances(1))
     finally:
         run(client.aclose())
 
@@ -248,7 +252,7 @@ def test_glzjin_http_instance(make_client):
         "remaining_time": 60,
     }
     fake = FakeInstances({("GET", GLZJIN): [(200, body)]})
-    status = _run(_client(make_client, fake), lambda c: c.get_container_status(1))
+    status = _run(_client(make_client, fake), lambda c: c.check_challenge_instances(1))
     assert status["connection_info"] == "http://abc.ctf.example.com"
 
 
@@ -256,7 +260,7 @@ def test_glzjin_msg_errors_are_readable(make_client):
     body = {"success": False, "msg": "Frequency limit, You should wait at least 1 min."}
     fake = FakeInstances({("PATCH", GLZJIN): [(200, body)]})
     with pytest.raises(CTFdClientError, match="Frequency limit, You should wait"):
-        _run(_client(make_client, fake), lambda c: c.extend_container(1))
+        _run(_client(make_client, fake), lambda c: c.extend_challenge_instances(1))
 
 
 def test_dynamic_docker_without_whale_routes_reads_k8s_status(make_client):
@@ -268,7 +272,7 @@ def test_dynamic_docker_without_whale_routes_reads_k8s_status(make_client):
     fake = FakeInstances({("GET", "/api/v1/k8s/get"): [(200, k8s)]})
     client = _client(make_client, fake)
     client._csrf_token = "csrf"
-    status = _run(client, lambda c: c.get_container_status(1))
+    status = _run(client, lambda c: c.check_challenge_instances(1))
 
     assert status["backend"] == "k8s"
     assert status["connection_info"] == "https://inst.example.com"
@@ -277,7 +281,7 @@ def test_dynamic_docker_without_whale_routes_reads_k8s_status(make_client):
 def test_extend_without_whale_routes(make_client):
     fake = FakeInstances({})
     with pytest.raises(CTFdClientError, match="no ctfd-whale renew route"):
-        _run(_client(make_client, fake), lambda c: c.extend_container(1))
+        _run(_client(make_client, fake), lambda c: c.extend_challenge_instances(1))
 
 
 # --- ctfd-owl (BIT-NSC) -----------------------------------------------------------
@@ -302,10 +306,10 @@ def test_owl_status_and_extend(make_client):
     )
     client = _client(make_client, fake)
     try:
-        status = run(client.get_container_status(2))
-        renewed = run(client.extend_container(2))
+        status = run(client.check_challenge_instances(2))
+        renewed = run(client.extend_challenge_instances(2))
         with pytest.raises(CTFdClientError, match="Max renewal times exceed"):
-            run(client.extend_container(2))
+            run(client.extend_challenge_instances(2))
     finally:
         run(client.aclose())
 
@@ -319,7 +323,7 @@ def test_owl_status_and_extend(make_client):
 
 def test_owl_not_running(make_client):
     fake = FakeInstances({("GET", OWL): [(200, {"success": True})]})
-    status = _run(_client(make_client, fake), lambda c: c.get_container_status(2))
+    status = _run(_client(make_client, fake), lambda c: c.check_challenge_instances(2))
     assert status["running"] is False
     assert status["connection_info"] is None
 
@@ -338,7 +342,7 @@ def test_k8s_status(make_client):
     fake = FakeInstances({("GET", "/api/v1/k8s/get"): [(200, k8s)]})
     client = _client(make_client, fake)
     client._csrf_token = "csrf"
-    status = _run(client, lambda c: c.get_container_status(3))
+    status = _run(client, lambda c: c.check_challenge_instances(3))
 
     assert status["running"] is True
     assert status["expires_at"] == "2026-11-28T13:00:00Z"
@@ -354,7 +358,7 @@ def test_k8s_instance_of_another_challenge(make_client):
     fake = FakeInstances({("GET", "/api/v1/k8s/get"): [(200, k8s)]})
     client = _client(make_client, fake)
     client._csrf_token = "csrf"
-    status = _run(client, lambda c: c.get_container_status(3))
+    status = _run(client, lambda c: c.check_challenge_instances(3))
 
     assert status["running"] is False
     assert "another challenge" in status["message"]
@@ -364,12 +368,16 @@ def test_k8s_extend_is_not_supported(make_client):
     with pytest.raises(
         CTFdClientError, match="Extending k8s instances is not supported"
     ):
-        _run(_client(make_client, FakeInstances({})), lambda c: c.extend_container(3))
+        _run(
+            _client(make_client, FakeInstances({})),
+            lambda c: c.extend_challenge_instances(3),
+        )
 
 
 def test_standard_challenge_status_says_no_instance(make_client):
     status = _run(
-        _client(make_client, FakeInstances({})), lambda c: c.get_container_status(4)
+        _client(make_client, FakeInstances({})),
+        lambda c: c.check_challenge_instances(4),
     )
     assert status["has_instance"] is False and status["running"] is False
     assert "has no per-player instance" in status["message"]
@@ -377,7 +385,12 @@ def test_standard_challenge_status_says_no_instance(make_client):
 
 
 @pytest.mark.parametrize(
-    "action", ["start_container", "extend_container", "stop_container"]
+    "action",
+    [
+        "start_challenge_instances",
+        "extend_challenge_instances",
+        "stop_challenge_instances",
+    ],
 )
 def test_standard_challenge_instance_actions_refuse(make_client, action):
     fake = FakeInstances({})
@@ -397,14 +410,14 @@ def test_instance_tools(monkeypatch: pytest.MonkeyPatch):
     seen: list = []
 
     class StubClient:
-        async def get_container_status(self, challenge_id):
+        async def check_challenge_instances(self, challenge_id):
             seen.append(("status", challenge_id))
             return {"running": False}
 
-        async def extend_container(self, challenge_id):
+        async def extend_challenge_instances(self, challenge_id):
             raise ForbiddenError("CTFd refused the request: Max renewal count exceed.")
 
-        async def stop_container(self, **kwargs):
+        async def stop_challenge_instances(self, **kwargs):
             seen.append(("stop", kwargs))
             return {"status": "stopped"}
 
@@ -412,14 +425,14 @@ def test_instance_tools(monkeypatch: pytest.MonkeyPatch):
         return StubClient()
 
     monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
-    assert run(get_container_status(1)) == {"running": False}
+    assert run(check_challenge_instances(1)) == {"running": False}
     with pytest.raises(RuntimeError, match="Forbidden: .*Max renewal"):
-        run(extend_container(1))
-    assert run(stop_container(challenge_id=1)) == {"status": "stopped"}
+        run(extend_challenge_instances(1))
+    assert run(stop_challenge_instances(challenge_id=1)) == {"status": "stopped"}
     assert seen == [("status", 1), ("stop", {"container_id": None, "challenge_id": 1})]
 
 
-# --- get_active_instances --------------------------------------------------------
+# --- list_active_instances --------------------------------------------------------
 
 
 def test_active_instances_finds_the_one_running(make_client):
@@ -453,7 +466,7 @@ def test_active_instances_finds_the_one_running(make_client):
     )
     client = _client(make_client, fake)
     client._csrf_token = "csrf"
-    result = _run(client, lambda c: c.get_active_instances())
+    result = _run(client, lambda c: c.list_active_instances())
 
     assert [r["challenge_id"] for r in result["running"]] == [2]
     running = result["running"][0]
@@ -472,7 +485,7 @@ def test_active_instances_none(make_client):
     fake = FakeInstances(
         {("GET", "/api/v1/challenges"): [(200, {"success": True, "data": listing})]}
     )
-    result = _run(_client(make_client, fake), lambda c: c.get_active_instances())
+    result = _run(_client(make_client, fake), lambda c: c.list_active_instances())
     assert result == {"running": [], "checked": 0, "errors": []}
 
 
@@ -481,7 +494,7 @@ def test_active_instances_none(make_client):
 
 def test_start_reuses_a_running_instance(make_client):
     fake = FakeInstances({("GET", FRANKLI): [RUNNING]})
-    status = _run(_client(make_client, fake), lambda c: c.start_container(1))
+    status = _run(_client(make_client, fake), lambda c: c.start_challenge_instances(1))
 
     assert status["running"] is True
     assert status["started"] is False
@@ -497,7 +510,7 @@ def test_start_does_not_fight_another_challenges_instance(make_client):
         },
     )
     fake = FakeInstances({("GET", FRANKLI): [busy]})
-    status = _run(_client(make_client, fake), lambda c: c.start_container(1))
+    status = _run(_client(make_client, fake), lambda c: c.start_challenge_instances(1))
 
     assert status["running"] is False
     assert "not from this challenge" in status["message"]
@@ -518,7 +531,7 @@ def test_instance_actions_wait_for_the_shared_lock(make_client):
 
     async def scenario():
         async with client._serial_lock():  # e.g. a download in progress
-            task = _asyncio.create_task(client.start_container(1))
+            task = _asyncio.create_task(client.start_challenge_instances(1))
             await _asyncio.sleep(0.05)
             assert not task.done()
             assert not fake.calls  # nothing sent while the lock is held

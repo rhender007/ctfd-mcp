@@ -43,7 +43,7 @@ Tests are grouped by area:
 | `tests/test_scoreboard.py` | `get_scoreboard_list` (your position), `get_scoreboard_detail`, `my_progress` |
 | `tests/test_downloads.py` | `download_challenge` workspace, re-downloads, safe paths, the Notes section, instance start during download, one-at-a-time downloads, `get_new_challenges` / `fetch_new_challenges` / `download_all_challenges`, `fetch_challenge_hints`, download status in the challenge list |
 | `tests/test_containers.py` | ctfd-whale (legacy API), ctfd-owl and k8s start/stop flows |
-| `tests/test_instances.py` | instance status, start (reusing a running instance), extend and stop for each plugin, challenges without an instance, `get_active_instances`, `extend_all_active_instances` |
+| `tests/test_instances.py` | instance status, start (reusing a running instance), extend and stop for each plugin, challenges without an instance, `list_active_instances`, `extend_all_active_instances` |
 | `tests/test_http.py` | error mapping, trimmed error bodies, GET retries |
 | `tests/test_server.py` | MCP tool wrappers, error formatting, the challenge resource, read-only / side-effect wording in tool descriptions |
 | `tests/test_config.py` | credentials and settings in `~/.ctfd-mcp/` (permissions, validation, env vars ignored) |

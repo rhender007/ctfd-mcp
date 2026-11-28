@@ -20,8 +20,8 @@ from ctfd_mcp.server import (
     get_scoreboard_list,
     my_progress,
     post_challenge_attempt,
-    start_container,
-    stop_container,
+    start_challenge_instances,
+    stop_challenge_instances,
 )
 
 
@@ -126,10 +126,10 @@ def test_server_tools_map_errors(monkeypatch: pytest.MonkeyPatch):
         async def post_challenge_attempt(self, *_):
             raise CTFdClientError("boom")
 
-        async def start_container(self, *_):
+        async def start_challenge_instances(self, *_):
             raise RateLimitError("slow", retry_after="5")
 
-        async def stop_container(self, *_, **__):
+        async def stop_challenge_instances(self, *_, **__):
             raise CTFdClientError("stop")
 
         async def get_scoreboard_list(self, **_):
@@ -150,9 +150,9 @@ def test_server_tools_map_errors(monkeypatch: pytest.MonkeyPatch):
     with pytest.raises(RuntimeError, match="CTFd API error: boom"):
         run(post_challenge_attempt(1, "flag"))
     with pytest.raises(RuntimeError, match="Rate limited"):
-        run(start_container(1))
+        run(start_challenge_instances(1))
     with pytest.raises(RuntimeError, match="CTFd API error: stop"):
-        run(stop_container(container_id=1))
+        run(stop_challenge_instances(container_id=1))
     with pytest.raises(RuntimeError, match="Auth failed: hidden"):
         run(get_scoreboard_list())
     with pytest.raises(RuntimeError, match="CTFd API error: progress"):
@@ -173,10 +173,10 @@ def test_tool_descriptions_say_whether_they_change_anything():
         "download_all_challenges",
         "fetch_new_challenges",
         "fetch_challenge_hints",
-        "start_container",
-        "extend_container",
+        "start_challenge_instances",
+        "extend_challenge_instances",
         "extend_all_active_instances",
-        "stop_container",
+        "stop_challenge_instances",
     }
     read_only = set(tools) - changes_things
     assert {n for n in tools if n.startswith("get_")} <= read_only

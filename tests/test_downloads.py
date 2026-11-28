@@ -413,7 +413,7 @@ def test_download_starts_the_instance_and_records_it(make_downloader, tmp_path):
     assert "**Instance:** `nc 10.0.0.5 31337`" in md
     assert "Started by the download at" in md
     assert "(about 60 min left then)" in md
-    assert "`get_container_status` (challenge_id `20`)" in md
+    assert "`check_challenge_instances` (challenge_id `20`)" in md
 
 
 def test_download_reuses_a_running_instance(make_downloader, tmp_path):
@@ -443,7 +443,7 @@ def test_download_leaves_another_challenges_instance_alone(make_downloader, tmp_
     ]  # nothing started or stopped
     md = _problem(tmp_path)
     assert "**Instance not started:**" in md
-    assert "Stop that instance with `stop_container`" in md
+    assert "Stop that instance with `stop_challenge_instances`" in md
 
 
 def test_download_survives_a_failed_start(make_downloader, tmp_path):
@@ -475,7 +475,7 @@ def test_download_without_starting_the_instance(make_downloader, tmp_path):
     assert not [c for c in fake.calls if "ctfd-whale" in c[1]]
     md = _problem(tmp_path)
     assert "instance_running" not in md
-    assert "start it with `start_container` (challenge_id `20`)" in md
+    assert "start it with `start_challenge_instances` (challenge_id `20`)" in md
 
 
 def test_download_of_a_standard_challenge_touches_no_instance(make_downloader):

@@ -370,9 +370,9 @@ async def download_challenge(
     "instance at a time and about one request per minute."
     " Starts an instance; this server never stops another one to make room."
 )
-async def start_container(challenge_id: int):
+async def start_challenge_instances(challenge_id: int):
     client = await _get_client()
-    return await client.start_container(challenge_id)
+    return await client.start_challenge_instances(challenge_id)
 
 
 @_ctfd_tool(
@@ -381,9 +381,9 @@ async def start_container(challenge_id: int):
     "so when your running instance belongs to another challenge, or when the "
     "challenge has no instance at all (has_instance=false)." + READ_ONLY
 )
-async def get_container_status(challenge_id: int):
+async def check_challenge_instances(challenge_id: int):
     client = await _get_client()
-    return await client.get_container_status(challenge_id)
+    return await client.check_challenge_instances(challenge_id)
 
 
 @_ctfd_tool(
@@ -392,9 +392,9 @@ async def get_container_status(challenge_id: int):
     "remaining_seconds), plus any it could not check. Use it to find which challenge "
     "holds your one instance. Read-only: never starts, extends or stops instances."
 )
-async def get_active_instances():
+async def list_active_instances():
     client = await _get_client()
-    return await client.get_active_instances()
+    return await client.list_active_instances()
 
 
 @_ctfd_tool(
@@ -403,9 +403,9 @@ async def get_active_instances():
     "Not supported for k8s instances."
     " Changes only the instance's expiry; never starts or stops one."
 )
-async def extend_container(challenge_id: int):
+async def extend_challenge_instances(challenge_id: int):
     client = await _get_client()
-    return await client.extend_container(challenge_id)
+    return await client.extend_challenge_instances(challenge_id)
 
 
 @_ctfd_tool(
@@ -423,11 +423,11 @@ async def extend_all_active_instances():
     "needed for the legacy /api/v1/containers plugin."
     " Stops (destroys) the instance, losing its state; never starts one."
 )
-async def stop_container(
+async def stop_challenge_instances(
     challenge_id: int | None = None, container_id: int | None = None
 ):
     client = await _get_client()
-    return await client.stop_container(
+    return await client.stop_challenge_instances(
         container_id=container_id, challenge_id=challenge_id
     )
 

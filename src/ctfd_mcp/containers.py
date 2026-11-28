@@ -424,7 +424,7 @@ class ContainerMixin:
             "dynamic_check_docker (ctfd-owl) and k8s challenges have one."
         )
 
-    async def get_container_status(self, challenge_id: int) -> dict[str, Any]:
+    async def check_challenge_instances(self, challenge_id: int) -> dict[str, Any]:
         """
         Whether your instance for a challenge is running, how to connect, and how
         long it has left (remaining_seconds / expires_at). A challenge without an
@@ -453,7 +453,7 @@ class ContainerMixin:
                 pass  # some events expose dynamic challenges via /api/v1/k8s
         return self._k8s_status(await self._get_k8s_container(challenge_id))
 
-    async def get_active_instances(self) -> dict[str, Any]:
+    async def list_active_instances(self) -> dict[str, Any]:
         """
         Your running instances: the status of every unlocked challenge that has a
         per-player instance. Plugins usually allow one at a time, so this finds
@@ -487,7 +487,7 @@ class ContainerMixin:
             "errors": errors,
         }
 
-    async def start_container(self, challenge_id: int) -> dict[str, Any]:
+    async def start_challenge_instances(self, challenge_id: int) -> dict[str, Any]:
         """
         Start your instance for a challenge, or reuse it if it is already running
         (no second start, which the plugins would refuse and count against their
@@ -506,13 +506,13 @@ class ContainerMixin:
         if status and (status.get("running") or status.get("message")):
             # Running for this challenge, or for another one: leave it alone.
             return {**status, "started": False}
-        started = await self._start_container_unlocked(challenge_id, backend)
+        started = await self._start_instance_unlocked(challenge_id, backend)
         running = started.get("running")
         if running is None:  # legacy/k8s start results have no "running" flag
             running = bool(started.get("connection_info"))
         return {**started, "running": running, "started": True}
 
-    async def _start_container_unlocked(
+    async def _start_instance_unlocked(
         self, challenge_id: int, backend: str | None = None
     ) -> dict[str, Any]:
         """
@@ -540,12 +540,12 @@ class ContainerMixin:
 
     async def extend_all_active_instances(self) -> dict[str, Any]:
         """
-        Extend every running instance (see get_active_instances), one at a time.
+        Extend every running instance (see list_active_instances), one at a time.
         Never starts a stopped instance. Each extension is reported separately,
         including refusals (renewal cap, rate limit, k8s).
         """
         async with self._serial_lock():
-            active = await self.get_active_instances()
+            active = await self.list_active_instances()
             results = []
             for instance in active["running"]:
                 entry = {
@@ -553,7 +553,7 @@ class ContainerMixin:
                     "name": instance.get("name"),
                 }
                 try:
-                    status = await self._extend_container_unlocked(
+                    status = await self._extend_instance_unlocked(
                         instance["challenge_id"]
                     )
                 except CTFdClientError as exc:
@@ -573,12 +573,12 @@ class ContainerMixin:
                 "errors": active["errors"],
             }
 
-    async def extend_container(self, challenge_id: int) -> dict[str, Any]:
-        """Extend your instance's time; see _extend_container_unlocked."""
+    async def extend_challenge_instances(self, challenge_id: int) -> dict[str, Any]:
+        """Extend your instance's time; see _extend_instance_unlocked."""
         async with self._serial_lock():
-            return await self._extend_container_unlocked(challenge_id)
+            return await self._extend_instance_unlocked(challenge_id)
 
-    async def _extend_container_unlocked(self, challenge_id: int) -> dict[str, Any]:
+    async def _extend_instance_unlocked(self, challenge_id: int) -> dict[str, Any]:
         """
         Extend (renew) your instance's time and return its new status. The
         plugins cap how many times an instance can be renewed, and rate-limit
@@ -606,21 +606,21 @@ class ContainerMixin:
         else:
             raise CTFdClientError(
                 "Extending k8s instances is not supported: the plugin's extend endpoint "
-                "is not documented. Use the CTFd UI; get_container_status shows "
+                "is not documented. Use the CTFd UI; check_challenge_instances shows "
                 "extend_available."
             )
         return self._trim_none({**status, "message": _plugin_message(payload)})
 
-    async def stop_container(
+    async def stop_challenge_instances(
         self, *, container_id: int | None = None, challenge_id: int | None = None
     ) -> dict[str, Any]:
-        """Stop your instance; see _stop_container_unlocked."""
+        """Stop your instance; see _stop_instance_unlocked."""
         async with self._serial_lock():
-            return await self._stop_container_unlocked(
+            return await self._stop_instance_unlocked(
                 container_id=container_id, challenge_id=challenge_id
             )
 
-    async def _stop_container_unlocked(
+    async def _stop_instance_unlocked(
         self, *, container_id: int | None = None, challenge_id: int | None = None
     ) -> dict[str, Any]:
         """
@@ -710,7 +710,7 @@ class ContainerMixin:
         running = bool(access) or isinstance(remaining, (int, float))
         message = None
         if not running and data == {} and payload == {}:
-            message = "An instance is running for another challenge (get_active_instances shows which)."  # glzjin answers {}
+            message = "An instance is running for another challenge (list_active_instances shows which)."  # glzjin answers {}
         return _instance_status(
             "ctfd-whale",
             challenge_id,
@@ -748,7 +748,7 @@ class ContainerMixin:
         message = None
         if running and parsed.get("is_current_instance") is False:
             running = False
-            message = "An instance is running for another challenge (get_active_instances shows which)."
+            message = "An instance is running for another challenge (list_active_instances shows which)."
         return _instance_status(
             "k8s",
             parsed.get("challenge_id"),

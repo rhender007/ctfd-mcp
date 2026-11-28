@@ -33,9 +33,9 @@ def test_dynamic_container_flow(make_client):
     transport = httpx.MockTransport(handler)
     client = make_client(transport)
     try:
-        result = run(client.start_container(1))
+        result = run(client.start_challenge_instances(1))
         assert result["connection_info"] == "h:1337"
-        stopped = run(client.stop_container(container_id=2, challenge_id=1))
+        stopped = run(client.stop_challenge_instances(container_id=2, challenge_id=1))
         assert stopped["message"] == "ok"
     finally:
         run(client.aclose())
@@ -98,9 +98,9 @@ def test_owl_container_flow(make_client):
     transport = httpx.MockTransport(handler)
     client = make_client(transport)
     try:
-        result = run(client.start_container(1))
+        result = run(client.start_challenge_instances(1))
         assert result["connection_info"] == "1.2.3.4:9000"
-        stopped = run(client.stop_container(challenge_id=1))
+        stopped = run(client.stop_challenge_instances(challenge_id=1))
         assert stopped["message"] == "ok"
     finally:
         run(client.aclose())
@@ -153,9 +153,9 @@ def test_k8s_container_flow(make_client):
     client = make_client(transport)
     try:
         client._csrf_token = "csrf-token"
-        result = run(client.start_container(1))
+        result = run(client.start_challenge_instances(1))
         assert result["connection_info"] == "k8s:31337"
-        stopped = run(client.stop_container(challenge_id=1))
+        stopped = run(client.stop_challenge_instances(challenge_id=1))
         assert stopped["status"] in {"stopped", "running"}
     finally:
         run(client.aclose())
@@ -196,7 +196,7 @@ def test_k8s_expired_session_is_an_auth_error_not_success(make_client):
     client = make_client(transport, config=cfg)
     try:
         with pytest.raises(AuthError, match=r"k8s API \(start\).*login page"):
-            run(client.start_container(1))
+            run(client.start_challenge_instances(1))
     finally:
         run(client.aclose())
 

@@ -117,3 +117,13 @@ def test_contributing_lists_every_module_and_test_file():
         assert f"ctfd_mcp/{name}`" in CONTRIBUTING, name
     for name in tests:
         assert f"tests/{name}`" in CONTRIBUTING, name
+
+
+def test_read_only_sentence_names_every_read_only_tool_without_get():
+    tools = _tools()
+    read_only = {n for n, t in tools.items() if "Read-only" in t.description}
+    sentence = re.search(
+        r"Every `get_\*` tool, plus (.+?), is read-only", README
+    ).group(1)
+    named = set(re.findall(r"`(\w+)`", sentence))
+    assert named == {n for n in read_only if not n.startswith("get_")}

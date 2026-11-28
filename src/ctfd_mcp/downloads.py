@@ -447,13 +447,13 @@ def _instance_lines(
 ) -> list[str]:
     """The Connection section's instance part, as captured at download time."""
     refresh = (
-        f"Instances expire and can move when restarted: use `get_container_status` "
-        f"(challenge_id `{cid}`) for the current details, `extend_container` for more time."
+        f"Instances expire and can move when restarted: use `check_challenge_instances` "
+        f"(challenge_id `{cid}`) for the current details, `extend_challenge_instances` for more time."
     )
     if instance is None:
         return [
-            f"This challenge runs a per-player instance: start it with `start_container` "
-            f"(challenge_id `{cid}`), then use `get_container_status` for the connection "
+            f"This challenge runs a per-player instance: start it with `start_challenge_instances` "
+            f"(challenge_id `{cid}`), then use `check_challenge_instances` for the connection "
             "details and time left.",
             "",
         ]
@@ -480,12 +480,12 @@ def _instance_lines(
     reason = instance.get("error") or instance.get("message") or "not running"
     if instance.get("message") and not instance.get("error"):
         advice = (
-            "`get_active_instances` shows which challenge holds it. Stop that instance "
-            "with `stop_container` if you are done with it, then start this one with "
-            f"`start_container` (challenge_id `{cid}`)."
+            "`list_active_instances` shows which challenge holds it. Stop that instance "
+            "with `stop_challenge_instances` if you are done with it, then start this one with "
+            f"`start_challenge_instances` (challenge_id `{cid}`)."
         )
     else:
-        advice = f"Start it with `start_container` (challenge_id `{cid}`)."
+        advice = f"Start it with `start_challenge_instances` (challenge_id `{cid}`)."
     return [f"**Instance not started:** {reason}", "", advice, ""]
 
 
