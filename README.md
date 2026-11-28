@@ -76,7 +76,7 @@ ctfd-mcp config --unset download_dir                               # back to the
 | `event_name` / `event_id` | page title / from the URL | Event name and ID used for downloads |
 | `max_download_mb` | `500` | Attachments larger than this are skipped and reported |
 | `timeout` / `connect_timeout` / `read_timeout` | `20` / `10` / `15` | HTTP timeouts in seconds |
-| `user_agent` | `ctfd-mcp/0.2 ...` | HTTP User-Agent |
+| `user_agent` | `ctfd-mcp/<version>` | HTTP User-Agent |
 
 ## Add it to your agents
 
@@ -172,7 +172,7 @@ To check that you have the latest, from the checkout:
 git fetch -q && git status -sb | head -1
 
 # 2. Does the installed version match the code?  If not: pipx reinstall --python python3.13 ctfd-mcp
-pipx list --short | grep ctfd
+ctfd-mcp --version
 grep '^version' pyproject.toml
 
 # 3. Is it editable, running from this checkout?  Should print the checkout's path.
@@ -185,6 +185,19 @@ pipx runpip ctfd-mcp show ctfd-mcp | grep -i 'editable project location'
 
 These ask pipx for its own paths, which differ between pipx versions (`~/.local/pipx` or `~/.local/share/pipx`).
 
+## What changed in 0.3.0
+
+Updating from 0.2.0? Run `git pull && scripts/install.sh`: it reinstalls, imports your old `CTFD_*` variables once (`ctfd-mcp login --from-env`) and updates the agent configs. Then remove the `export CTFD_...` lines from your shell profile.
+
+- **Credentials** are saved in `~/.ctfd-mcp/` with `ctfd-mcp login` (see [Log in](#log-in)); `CTFD_*` environment variables and `.env` files are no longer read, and agent configs no longer pass them. A password is used once, for a session, and never stored, so an expired session needs a new `ctfd-mcp login`.
+- **Settings** (`download_dir`, timeouts, ...) moved to `ctfd-mcp config`.
+- **New tools:** `download_all_challenges`, `fetch_challenge_hints` and `extend_all_active_instances`.
+- **Solved status:** a correct flag (or `already_solved`) marks the challenge solved in its downloaded `problem.md` and the event README.
+- **Downloads** keep your notes in `problem.md`, and `start_container` reuses an instance that is already running.
+- **Instances:** `get_container_status` answers `has_instance: false` for a challenge without one.
+- **Codex** gets `tool_timeout_sec = 600`, since whole-event downloads take longer than its 60-second default.
+- `ctfd-mcp --version` shows the installed version.
+
 ## Exposed tools
 
 - `check_auth()` — verify the configured credentials against CTFd (see [Checking your credentials](#checking-your-credentials)). Returns `status`, `ctfd_url`, `auth_method` and, when valid, `user` and `team_id`; with token auth, also token expiry dates and a `token_warning` when the token expires within 3 days. Never returns the token or cookie.
@@ -194,7 +207,7 @@ These ask pipx for its own paths, which differ between pipx versions (`~/.local/
 - `fetch_challenge_hints(challenge_id?, name?)` — after unlocking a hint in the CTFd UI, refresh the Hints section of the challenge's downloaded `problem.md`. Only that section changes (notes, attachments and instance details are kept); never unlocks anything or touches instances.
 - `get_hint(hint_id)` — one hint: `title`, `cost`, `challenge_id`, `unlocked`, and `content` when unlocked. A hint that requires other hints first returns `unlocked: false` with CTFd's `message`.
 - `get_challenge_solves(challenge_id, limit?)` — who solved a challenge and when: `solve_count`, `first_blood` and `recent_solves` (newest first, up to `limit`, default 10; `0` or `null` for all), each with `account_id`, `name` and `date`. Useful to spot challenges others find solvable, or ones that were just fixed. Unavailable when the organizers hide scores or accounts; it honors the scoreboard freeze.
-- `post_challenge_attempt(challenge_id, flag)` — attempt a flag; returns CTFd's `status` and `message` (see [Flag submission results](#flag-submission-results)).
+- `post_challenge_attempt(challenge_id, flag)` — attempt a flag; returns CTFd's `status` and `message` (see [Flag submission results](#flag-submission-results)). When the challenge is solved and you downloaded it, its `problem.md` and the event README are marked solved.
 - `get_user_private_submissions(challenge_id, limit?)` — your past submissions for a challenge, newest first: the flag you typed (`provided`), its result (`type`) and `date`; in team mode the team's, with the submitting `user`. Check it before guessing on a challenge with limited attempts, so a wrong flag is not sent twice. Organizers must enable CTFd's `view_self_submissions` setting (off by default); otherwise it returns `enabled: false`. CTFd caches the list for up to 60 seconds.
 - `get_challenge_solution(challenge_id)` — the organizers' published solution (write-up) for a challenge, CTFd 3.8+: `available`, `unlocked`, `state` and `content` (cut at 20,000 characters, with `truncated` and `length` when longer). Some events publish solutions to everyone (`state: "visible"`), some only after you solve the challenge (`state: "solved"`). CTFd only sends the content after you unlock the solution in its UI: that is free and does not affect scoring, but CTFd records it, so like hints this server never unlocks it. Until then `unlocked` is `false` with a `message`.
 - `get_new_challenges()` — the unlocked challenges you have not downloaded yet, each flagged `new` (appeared since your last download) and `newly_unlocked`, plus the still-locked ones. Read-only.
@@ -230,6 +243,7 @@ To see what is left to solve, combine `my_progress()` with `get_challenge_list(o
 - Signed attachment URLs are not written to disk: anyone holding one can download the file.
 - Challenges with a per-player instance get it started by default, after the attachments are downloaded, and `problem.md` records it: the `instance_running` / `instance_connection` / `instance_expires_at` front matter, an `Instance` metadata row, and the connection details and expiry under Connection. An instance already running for the challenge is reused. One running for another challenge is left alone (`problem.md` says so); nothing is ever stopped. A failed start (for example the plugins' one-request-a-minute limit) is recorded, and the download still completes. These details are a snapshot: instances expire and can move, so `get_container_status` has the current ones. Pass `start_instance: false` to download without starting anything.
 - `problem.md` ends with a `## Notes` section: anything between its `<!-- ctfd-notes:start -->` / `<!-- ctfd-notes:end -->` markers is kept when the challenge is downloaded again or its hints are refreshed. Everything else in `problem.md` is regenerated.
+- Solving a challenge marks its `problem.md` and the index solved straight away (see [Flag submission results](#flag-submission-results)); the other details in `problem.md` (solve counts, attempts) are as of the last download.
 - Re-running is safe. `problem.md` and the index are regenerated (new hints, solve counts), unchanged attachments are kept, and an attachment the organizers changed is saved next to the old copy as `<name> (updated <date>)`. A `problem.md` or `README.md` you wrote yourself is never overwritten: the tool writes `problem.ctfd.md` / `ctfd-index.md` instead.
 - Folder names keep their case and spaces; characters Windows does not allow become `_`. Paths always come from CTFd data, never from the caller, so nothing is written outside the event folder.
 - Attachments on other hosts (S3, a CDN) are downloaded without CTFd credentials.
@@ -298,6 +312,8 @@ Renamed in 0.2.0: `list_challenges` -> `get_challenge_list`, `challenge_details`
 | `paused` | The organizers paused the CTF. |
 | `forbidden` | CTFd refused with its own message, e.g. the CTF has ended or has not started, or you need to join a team first. |
 | `authentication_required` | CTFd does not see you as logged in: run `check_auth()`, and `ctfd-mcp login` if the token or session has expired. |
+
+When the result is `correct` or `already_solved` and you downloaded the challenge, its `problem.md` (front matter `solved: true` and the Solved row) and the event README are marked solved at once, without asking CTFd anything else; `marked_solved_locally` lists the files changed. A problem with those files never fails the submission: it is reported in `local_note`. Challenges you have not downloaded are left alone.
 
 Check `attempts_remaining` in `get_challenge` before guessing on challenges with limited attempts. Submissions are never retried automatically, so a flaky connection cannot use up attempts.
 

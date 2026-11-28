@@ -16,11 +16,23 @@ import datetime
 import json
 import os
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _distribution_version
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-DEFAULT_USER_AGENT = "ctfd-mcp/0.2 (+https://github.com/)"
+
+def _package_version() -> str:
+    """The installed version (pyproject.toml's, as of the last install)."""
+    try:
+        return _distribution_version("ctfd-mcp")
+    except PackageNotFoundError:
+        return "0+unknown"
+
+
+__version__ = _package_version()
+DEFAULT_USER_AGENT = f"ctfd-mcp/{__version__}"
 STORE_DIRNAME = ".ctfd-mcp"
 CREDENTIALS_FILE = "credentials.json"
 SETTINGS_FILE = "config.json"

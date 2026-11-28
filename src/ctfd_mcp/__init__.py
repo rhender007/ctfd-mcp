@@ -6,7 +6,8 @@ Public entrypoints:
 - `ctfd_mcp.server.mcp` FastMCP instance
 """
 
+from .config import __version__
 from .main import main
 from .server import mcp
 
-__all__ = ["main", "mcp"]
+__all__ = ["__version__", "main", "mcp"]

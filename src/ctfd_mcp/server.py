@@ -233,6 +233,8 @@ async def get_hint(hint_id: int):
     "ratelimited (too fast, or no tries remaining: stop guessing) and forbidden "
     "(e.g. the CTF has ended). Check attempts_remaining in get_challenge first."
     " Submits the flag: every call counts as an attempt and is never retried."
+    " When the challenge is solved and you downloaded it, its problem.md and the"
+    " event README are marked solved (marked_solved_locally lists the files)."
 )
 async def post_challenge_attempt(challenge_id: int, flag: str):
     client = await _get_client()

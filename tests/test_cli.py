@@ -253,3 +253,24 @@ def test_network_error_without_detail_reads_cleanly():
     assert str(_network_error(httpx.ConnectError("refused"))).endswith(
         "(ConnectError): refused"
     )
+
+
+def test_version_flag(capsys):
+    from ctfd_mcp import __version__
+
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["--version"])
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.strip() == f"ctfd-mcp {__version__}"
+
+
+def test_version_matches_pyproject_and_user_agent():
+    import tomllib
+    from pathlib import Path
+
+    from ctfd_mcp import __version__
+    from ctfd_mcp.config import DEFAULT_USER_AGENT
+
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    assert __version__ == tomllib.loads(pyproject.read_text())["project"]["version"]
+    assert DEFAULT_USER_AGENT == f"ctfd-mcp/{__version__}"

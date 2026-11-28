@@ -8,6 +8,14 @@ from ctfd_mcp.config import Config
 from ctfd_mcp.ctfd_client import CTFdClient
 
 
+@pytest.fixture(autouse=True)
+def isolated_home(monkeypatch, tmp_path_factory):
+    """No test reads or writes the real ~/.ctfd-mcp/ or ~/GitHub."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
 @pytest.fixture
 def base_config():
     return Config(base_url="https://ctfd.example.com", token="test-token")

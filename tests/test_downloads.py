@@ -908,3 +908,174 @@ def test_download_all_without_instances(make_downloader):
 
     assert "instance" not in result["downloaded"][0]
     assert not [c for c in fake.calls if "ctfd-whale" in c[1]]
+
+
+# --- a correct flag marks the downloaded challenge solved ---------------------
+
+
+def _with_attempts(fake, status="correct", before_answer=None):
+    """FakeCTFd plus the attempt endpoint, answering `status`."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/challenges/attempt":
+            fake.calls.append((request.method, request.url.path))
+            if before_answer is not None:
+                await before_answer()
+            return httpx.Response(
+                200, json={"success": True, "data": {"status": status, "message": "ok"}}
+            )
+        return fake(request)
+
+    return httpx.MockTransport(handler)
+
+
+def _submit_after_download(make_client, tmp_path, fake, status="correct"):
+    cfg = Config(base_url=BASE, token="test-token", download_dir=tmp_path)
+    client = make_client(_with_attempts(fake, status), config=cfg)
+    try:
+        run(client.download_challenge(challenge_id=1, start_instance=False))
+        before = len(fake.calls)
+        result = run(client.post_challenge_attempt(1, "flag{x}"))
+    finally:
+        run(client.aclose())
+    return result, fake.calls[before:]
+
+
+EVENT_DIR = ("MCP Test CTF",)
+PROBLEM = ("MCP Test CTF", "Web", "Warm Up", "problem.md")
+
+
+def test_correct_flag_marks_the_download_solved(make_client, tmp_path):
+    result, calls = _submit_after_download(make_client, tmp_path, FakeCTFd())
+
+    problem = tmp_path.joinpath(*PROBLEM)
+    readme = tmp_path.joinpath(*EVENT_DIR, "README.md")
+    state = json.loads(
+        tmp_path.joinpath(*EVENT_DIR, ".ctfd-mcp-download.json").read_text()
+    )
+    text = problem.read_text()
+    assert result["status"] == "correct"
+    assert result["marked_solved_locally"] == [str(problem), str(readme)]
+    assert "\nsolved: true\n" in text and "| Solved | Yes |" in text
+    assert "| Solved | No |" not in text and "solved: false" not in text
+    assert state["challenges"]["1"]["solved"] is True
+    assert "unsolved" not in readme.read_text()
+    assert calls == [("POST", "/api/v1/challenges/attempt")]  # nothing else asked
+
+
+def test_marked_problem_md_matches_a_fresh_download(make_client, tmp_path):
+    fake = FakeCTFd(challenges=[{**WARMUP, "attempts": 0}])
+    _submit_after_download(make_client, tmp_path, fake)
+    marked = tmp_path.joinpath(*PROBLEM).read_text()
+
+    fake.challenges[1]["solved_by_me"] = True
+    cfg = Config(base_url=BASE, token="test-token", download_dir=tmp_path)
+    _download(
+        make_client(httpx.MockTransport(fake), config=cfg),
+        challenge_id=1,
+        start_instance=False,
+    )
+    fresh = tmp_path.joinpath(*PROBLEM).read_text()
+
+    def strip(text):
+        return [
+            line for line in text.splitlines() if not line.startswith("downloaded_at:")
+        ]
+
+    assert strip(marked) == strip(fresh)
+
+
+def test_already_solved_also_marks_it(make_client, tmp_path):
+    result, _ = _submit_after_download(
+        make_client, tmp_path, FakeCTFd(), "already_solved"
+    )
+    assert "marked_solved_locally" in result
+    assert "| Solved | Yes |" in tmp_path.joinpath(*PROBLEM).read_text()
+
+
+@pytest.mark.parametrize("status", ["incorrect", "partial", "ratelimited", "paused"])
+def test_other_results_change_nothing(make_client, tmp_path, status):
+    result, _ = _submit_after_download(make_client, tmp_path, FakeCTFd(), status)
+    assert set(result) == {"status", "message"}
+    assert "| Solved | No |" in tmp_path.joinpath(*PROBLEM).read_text()
+
+
+def test_solving_a_challenge_never_downloaded_writes_nothing(make_client, tmp_path):
+    cfg = Config(base_url=BASE, token="test-token", download_dir=tmp_path)
+    client = make_client(_with_attempts(FakeCTFd()), config=cfg)
+    try:
+        result = run(client.post_challenge_attempt(1, "flag{x}"))
+    finally:
+        run(client.aclose())
+    assert result == {"status": "correct", "message": "ok"}
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_another_ctfds_download_is_left_alone(make_client, tmp_path):
+    _submit_after_download(make_client, tmp_path, FakeCTFd(), "incorrect")
+    other = Config(
+        base_url="https://other.example.com", token="t", download_dir=tmp_path
+    )
+    client = make_client(_with_attempts(FakeCTFd()), config=other)
+    try:
+        result = run(client.post_challenge_attempt(1, "flag{x}"))
+    finally:
+        run(client.aclose())
+    assert "marked_solved_locally" not in result
+    assert "| Solved | No |" in tmp_path.joinpath(*PROBLEM).read_text()
+
+
+def test_local_failure_never_spoils_a_correct_flag(make_client, tmp_path, monkeypatch):
+    from ctfd_mcp import downloads
+
+    def broken(text):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(downloads, "mark_solved_text", broken)
+    result, _ = _submit_after_download(make_client, tmp_path, FakeCTFd())
+    assert result["status"] == "correct"
+    assert "disk full" in result["local_note"]
+
+
+def test_solve_during_a_download_is_not_lost(make_client, tmp_path):
+    # Warm Up is solved while another challenge is downloading. The download
+    # saves the state file afterwards and must keep Warm Up solved.
+    second = {**WARMUP, "id": 9, "name": "Second", "category": "Misc", "files": []}
+    fake = FakeCTFd(challenges=[WARMUP, second])
+    armed = {"on": False}
+    listing = asyncio.Event()
+
+    async def wait_for_listing():
+        await listing.wait()  # answer while the download is fetching the list
+
+    attempt_transport = _with_attempts(fake, before_answer=wait_for_listing)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if armed["on"] and request.url.path == "/api/v1/challenges":
+            listing.set()
+            for _ in range(5):
+                await asyncio.sleep(0)
+        return await attempt_transport.handler(request)
+
+    cfg = Config(base_url=BASE, token="test-token", download_dir=tmp_path)
+    client = make_client(httpx.MockTransport(handler), config=cfg)
+
+    async def scenario():
+        await client.download_challenge(challenge_id=1, start_instance=False)
+        armed["on"] = True
+        return await asyncio.gather(
+            client.download_challenge(challenge_id=9, start_instance=False),
+            client.post_challenge_attempt(1, "flag{x}"),
+        )
+
+    try:
+        _, result = run(scenario())
+    finally:
+        run(client.aclose())
+
+    state = json.loads(
+        tmp_path.joinpath(*EVENT_DIR, ".ctfd-mcp-download.json").read_text()
+    )
+    assert result["status"] == "correct" and "marked_solved_locally" in result
+    assert state["challenges"]["1"]["solved"] is True
+    assert set(state["challenges"]) == {"1", "9"}

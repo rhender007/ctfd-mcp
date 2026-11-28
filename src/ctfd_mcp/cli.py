@@ -23,6 +23,7 @@ from .config import (
     SETTING_TYPES,
     Config,
     ConfigError,
+    __version__,
     credentials_path,
     delete_credentials,
     load_config,
@@ -52,6 +53,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ctfd-mcp",
         description="CTFd MCP server. With no command, runs the server over stdio.",
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"ctfd-mcp {__version__}"
     )
     sub = parser.add_subparsers(dest="command", metavar="command")
     sub.add_parser("serve", help="run the MCP server over stdio (the default)")

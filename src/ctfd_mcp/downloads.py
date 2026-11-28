@@ -401,6 +401,19 @@ def replace_hints(text: str, hints: list[dict[str, Any]]) -> str:
     return text[:prompt_end] + block + text[prompt_end:]
 
 
+def mark_solved_text(text: str) -> str:
+    """problem.md with `solved: true` in its front matter and Solved = Yes in Q1."""
+    match = re.match(r"\A---\s*\n.*?\n---\s*\n", text, re.S)
+    if match:
+        front = re.sub(
+            r"^solved: false$", "solved: true", match.group(0), count=1, flags=re.M
+        )
+        text = front + text[match.end() :]
+    # The first Solved row is Q1's: the event table above it has none, and the
+    # organizers' prompt comes after it.
+    return text.replace("| Solved | No |", "| Solved | Yes |", 1)
+
+
 def _notes_section(notes: str) -> list[str]:
     return [
         "## Notes",
@@ -787,6 +800,73 @@ class DownloadMixin:
                 ],
             }
 
+    def _downloaded_event_dir(self) -> Path | None:
+        """
+        This CTFd's event folder, found from the download state files under the
+        download folder (matched by URL), so finding it never asks CTFd.
+        """
+        root = Path(self.config.download_dir or Path.home() / "GitHub").expanduser()
+        found = []
+        for state_path in root.glob(f"*/{STATE_FILE}"):
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if (state.get("event") or {}).get("url") == self.config.base_url:
+                found.append(state_path)
+        if not found:
+            return None
+        return max(found, key=lambda p: p.stat().st_mtime).parent
+
+    def mark_solved_locally(self, challenge_id: int) -> dict[str, Any]:
+        """
+        After CTFd accepts a flag: mark the challenge solved in its downloaded
+        problem.md, the event's state file and README index. Never asks CTFd,
+        downloads or creates anything; a challenge that was never downloaded is
+        left alone. Synchronous, so a download running at the same time cannot
+        interleave with it. Never raises: the flag is already submitted, so a
+        local problem is reported in `local_note` instead.
+        """
+        try:
+            event_dir = self._downloaded_event_dir()
+            if event_dir is None:
+                return {}
+            state_path = event_dir / STATE_FILE
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+            event = EventInfo(**{k: saved["event"][k] for k in ("name", "id", "url")})
+            state = _load_state(state_path, event)
+            local = state["challenges"].get(str(challenge_id))
+            if not local:
+                return {}
+            updated = []
+            problem = event_dir / (
+                local.get("problem") or f"{local['folder']}/problem.md"
+            )
+            _ensure_inside(problem, event_dir)
+            if problem.exists() and _is_ours(problem):
+                text = problem.read_text(encoding="utf-8")
+                marked = mark_solved_text(text)
+                if marked != text:
+                    problem.write_text(marked, encoding="utf-8")
+                    updated.append(str(problem))
+            if not local.get("solved"):
+                local["solved"] = True
+                _write_json(state_path, state)
+                index = event_dir / "README.md"
+                if not _is_ours(index):
+                    index = event_dir / "ctfd-index.md"
+                if index.exists():
+                    index.write_text(
+                        render_event_readme(event, state), encoding="utf-8"
+                    )
+                    updated.append(str(index))
+        except Exception as exc:  # noqa: BLE001 - must not turn a solve into an error
+            return {
+                "local_note": "Solved, but the downloaded problem.md could not be "
+                f"marked solved: {exc}"
+            }
+        return {"marked_solved_locally": updated} if updated else {}
+
     async def download_challenge(
         self,
         challenge_id: int | None = None,
@@ -885,9 +965,11 @@ class DownloadMixin:
                 "problem.md exists and was not written by ctfd-mcp; wrote problem.ctfd.md instead."
             )
 
-        # Re-read before writing: another agent's server may have saved meanwhile.
-        state = _load_state(state_path, event)
         catalog = await self._catalog_snapshot()
+        # Re-read before writing: another agent's server may have saved meanwhile.
+        # No await from here to the write, so a flag marked solved meanwhile
+        # (mark_solved_locally) cannot be lost.
+        state = _load_state(state_path, event)
         if catalog is not None:
             state["catalog"] = catalog
         state["challenges"][str(cid)] = {

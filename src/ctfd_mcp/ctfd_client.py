@@ -317,6 +317,9 @@ class CTFdClient(ContainerMixin, DownloadMixin):
         (paused, "0 tries remaining", submitting too fast, CTF over). Those come
         back as a status/message instead of an error, so callers can tell
         "stop guessing" apart from broken credentials.
+
+        When the challenge is solved (correct, or already_solved), a downloaded
+        copy is marked solved too (see mark_solved_locally).
         """
         payload = await self._request(
             "POST",
@@ -331,6 +334,8 @@ class CTFdClient(ContainerMixin, DownloadMixin):
         }
         if payload.get("_retry_after"):
             result["retry_after"] = payload["_retry_after"]
+        if result["status"] in ("correct", "already_solved"):
+            result.update(self.mark_solved_locally(challenge_id))
         return result
 
     async def get_scoreboard_list(

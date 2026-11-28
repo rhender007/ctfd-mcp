@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ctfd-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "MCP server for CTFd that lets regular users browse challenges, manage dynamic instances, submit flags, and track the scoreboard and their progress."
 readme = "README.md"
 requires-python = ">=3.13"
