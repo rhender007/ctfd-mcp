@@ -173,6 +173,7 @@ Ask the agent to run `check_auth`. It should report `status: ok` with your usern
 - `download_challenge(challenge_id?, name?, start_instance?)` — download a challenge, by id or by exact name (case-insensitive), into a local workspace with `problem.md` and its attachments, and by default start its instance (see [Downloading challenges](#downloading-challenges)). Returns the local paths, each file's status and the instance status.
 - `start_container(challenge_id)` — start your per-player instance and return its status (see [Challenge instances](#challenge-instances)).
 - `get_container_status(challenge_id)` — whether your instance is running, how to connect (`connection_info`) and how long it has left (`remaining_seconds`, `expires_at`).
+- `get_active_instances()` — your running instances: checks every unlocked challenge that has one and returns the running ones, so you can find which challenge holds your one instance. Read-only.
 - `extend_container(challenge_id)` — extend (renew) your instance's time and return its new status. ctfd-whale and ctfd-owl only.
 - `stop_container(challenge_id?, container_id?)` — stop your instance, by `challenge_id`. `container_id` is only needed for the legacy `/api/v1/containers` plugin.
 - `get_scoreboard_list(limit?, neighbors?)` — standings (`pos`, `name`, `score`, `account_id`, `account_type`, plus `bracket` and team `members` when present). Returns the top `limit` entries (default 10; `0` or `null` for all), `total` (the full number of ranked accounts) and your own position (see [Your position on the scoreboard](#your-position-on-the-scoreboard)).
@@ -226,7 +227,7 @@ Challenges with a per-player instance are served by a plugin, chosen from the ch
 
 For `dynamic_docker`, the whale routes are tried in the order above (the one that answers is remembered), then the legacy API, then `/api/v1/k8s`, since some events keep the type while serving instances from k8s.
 
-- Status is normalized: `running`, `connection_info` (`nc host port`, `host:port` or a URL), and `remaining_seconds` / `expires_at` (k8s: `expires_at` and `extend_available`). When your one running instance belongs to another challenge, `running` is `false` with a `message` saying so.
+- Status is normalized: `running`, `connection_info` (`nc host port`, `host:port` or a URL), and `remaining_seconds` / `expires_at` (k8s: `expires_at` and `extend_available`). When your one running instance belongs to another challenge, `running` is `false` with a `message` saying so; `get_active_instances` finds which challenge holds it.
 - The plugins usually allow one instance per player, about one start/extend/stop request per minute, and a limited number of renewals; their refusals come back as errors with the plugin's message (`Request Too Fast!`, `Max renewal count exceed.`).
 - Extending k8s instances is not supported: the plugin's extend endpoint is not documented, and this server does not guess endpoints that change state. Use the CTFd UI.
 - The whale and owl request and response formats come from the plugins' source; none of these plugins run in the stock CTFd image, so they are tested against those formats rather than a live plugin.
@@ -252,7 +253,7 @@ Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd 
 | `my_progress` | `GET /api/v1/users/me` and `/users/me/solves`, or `/teams/me` and `/teams/me/solves` in team mode |
 | `get_new_challenges` / `fetch_new_challenges` | `GET /api/v1/challenges` compared with the event's `.ctfd-mcp-download.json`; fetch then downloads each like `download_challenge` |
 | `download_challenge` | `GET /api/v1/challenges` (to find a name), `GET /api/v1/challenges/{challenge_id}`, the signed attachment URLs, and the site's page title for the event name |
-| `start_container` / `get_container_status` / `extend_container` / `stop_container` | Plugin endpoints, by challenge type: ctfd-whale `/api/v1/plugins/ctfd-whale/container` or `/plugins/ctfd-whale/container`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/{create,get,delete}` (see [Challenge instances](#challenge-instances)) |
+| `start_container` / `get_container_status` / `get_active_instances` / `extend_container` / `stop_container` | Plugin endpoints, by challenge type: ctfd-whale `/api/v1/plugins/ctfd-whale/container` or `/plugins/ctfd-whale/container`, ctfd-owl `/plugins/ctfd-owl/container`, k8s `/api/v1/k8s/{create,get,delete}` (see [Challenge instances](#challenge-instances)) |
 
 Renamed in 0.2.0: `list_challenges` -> `get_challenge_list`, `challenge_details` -> `get_challenge`, `submit_flag` -> `post_challenge_attempt`. Update any permission rules that name them, for example `mcp__ctfd__submit_flag`.
 

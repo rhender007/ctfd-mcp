@@ -395,3 +395,60 @@ def test_instance_tools(monkeypatch: pytest.MonkeyPatch):
         run(extend_container(1))
     assert run(stop_container(challenge_id=1)) == {"status": "stopped"}
     assert seen == [("status", 1), ("stop", {"container_id": None, "challenge_id": 1})]
+
+
+# --- get_active_instances --------------------------------------------------------
+
+
+def test_active_instances_finds_the_one_running(make_client):
+    listing = [
+        {"id": 1, "name": "Pwn Box", "category": "Pwn", "type": "dynamic_docker"},
+        {"id": 2, "name": "Owl Web", "category": "Web", "type": "dynamic_check_docker"},
+        {"id": 3, "name": "Kube", "category": "Misc", "type": "k8s"},
+        {"id": 4, "name": "Plain", "category": "Misc", "type": "standard"},
+        {"id": 5, "name": "???", "category": "???", "type": "hidden"},
+    ]
+    busy = (
+        403,
+        {
+            "message": "Container already started but not from this challenge",
+            "success": False,
+        },
+    )
+    owl_running = {
+        "success": True,
+        "type": "http",
+        "domain": "owl.ctf.example.com",
+        "remaining_time": 900,
+    }
+    fake = FakeInstances(
+        {
+            ("GET", "/api/v1/challenges"): [(200, {"success": True, "data": listing})],
+            ("GET", FRANKLI): [busy],
+            ("GET", OWL): [(200, owl_running)],
+            ("GET", "/api/v1/k8s/get"): [(500, {"message": "k8s backend down"})],
+        }
+    )
+    client = _client(make_client, fake)
+    client._csrf_token = "csrf"
+    result = _run(client, lambda c: c.get_active_instances())
+
+    assert [r["challenge_id"] for r in result["running"]] == [2]
+    running = result["running"][0]
+    assert running["name"] == "Owl Web"
+    assert running["connection_info"] == "http://owl.ctf.example.com"
+    assert running["remaining_seconds"] == 900
+    assert result["checked"] == 2  # whale and owl; k8s failed
+    assert [e["challenge_id"] for e in result["errors"]] == [3]
+    # The type came from the list: no per-challenge detail lookups, nothing changed.
+    assert not [r for r in fake.calls if r.url.path.startswith("/api/v1/challenges/")]
+    assert all(r.method == "GET" for r in fake.calls)
+
+
+def test_active_instances_none(make_client):
+    listing = [{"id": 4, "name": "Plain", "category": "Misc", "type": "standard"}]
+    fake = FakeInstances(
+        {("GET", "/api/v1/challenges"): [(200, {"success": True, "data": listing})]}
+    )
+    result = _run(_client(make_client, fake), lambda c: c.get_active_instances())
+    assert result == {"running": [], "checked": 0, "errors": []}

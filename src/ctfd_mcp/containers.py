@@ -407,16 +407,23 @@ class ContainerMixin:
 
     # --- unified instance API -------------------------------------------------
 
+    @classmethod
+    def _backend_for_type(cls, ctype: str | None) -> str | None:
+        """Which plugin runs instances for a challenge type (None: no instance)."""
+        ctype = (ctype or "").lower()
+        if cls._is_k8s_type(ctype):
+            return "k8s"
+        return {"dynamic_docker": "ctfd-whale", "dynamic_check_docker": "ctfd-owl"}.get(
+            ctype
+        )
+
     async def _instance_backend(self, challenge_id: int) -> str:
         """Which plugin runs this challenge's instances, from its challenge type."""
         details = await self.get_challenge(challenge_id)
         ctype = (details.get("type") or "").lower()
-        if self._is_k8s_type(ctype):
-            return "k8s"
-        if ctype == "dynamic_docker":
-            return "ctfd-whale"
-        if ctype == "dynamic_check_docker":
-            return "ctfd-owl"
+        backend = self._backend_for_type(ctype)
+        if backend:
+            return backend
         raise CTFdClientError(
             f"Challenge {challenge_id} (type '{ctype or 'unknown'}') has no per-player "
             "instance: only dynamic_docker (ctfd-whale), dynamic_check_docker "
@@ -429,6 +436,11 @@ class ContainerMixin:
         long it has left (remaining_seconds / expires_at).
         """
         backend = await self._instance_backend(challenge_id)
+        return await self._status_with_backend(challenge_id, backend)
+
+    async def _status_with_backend(
+        self, challenge_id: int, backend: str
+    ) -> dict[str, Any]:
         if backend == "ctfd-owl":
             return await self._owl_status(challenge_id)
         if backend == "ctfd-whale":
@@ -437,6 +449,41 @@ class ContainerMixin:
             except _NoWhaleRoutes:
                 pass  # some events expose dynamic challenges via /api/v1/k8s
         return self._k8s_status(await self._get_k8s_container(challenge_id))
+
+    async def get_active_instances(self) -> dict[str, Any]:
+        """
+        Your running instances: the status of every unlocked challenge that has a
+        per-player instance. Plugins usually allow one at a time, so this finds
+        the challenge holding it. Read-only: never starts, extends or stops one.
+        """
+        challenges = await self.get_challenge_list()
+        candidates = [
+            (c, backend)
+            for c in challenges
+            if not c.get("locked")
+            and (backend := self._backend_for_type(c.get("type")))
+        ]
+        running, errors = [], []
+        for c, backend in candidates:
+            try:
+                status = await self._status_with_backend(c["id"], backend)
+            except CTFdClientError as exc:
+                errors.append(
+                    {"challenge_id": c["id"], "name": c.get("name"), "error": str(exc)}
+                )
+                continue
+            if status.get("running"):
+                status = {
+                    k: v for k, v in status.items() if k not in ("raw", "message")
+                }
+                running.append(
+                    {**status, "name": c.get("name"), "category": c.get("category")}
+                )
+        return {
+            "running": running,
+            "checked": len(candidates) - len(errors),
+            "errors": errors,
+        }
 
     async def start_container(self, challenge_id: int) -> dict[str, Any]:
         """
@@ -585,9 +632,7 @@ class ContainerMixin:
         running = bool(access) or isinstance(remaining, (int, float))
         message = None
         if not running and data == {} and payload == {}:
-            message = (
-                "An instance is running for another challenge."  # glzjin answers {}
-            )
+            message = "An instance is running for another challenge (get_active_instances shows which)."  # glzjin answers {}
         return _instance_status(
             "ctfd-whale",
             challenge_id,
@@ -625,7 +670,7 @@ class ContainerMixin:
         message = None
         if running and parsed.get("is_current_instance") is False:
             running = False
-            message = "An instance is running for another challenge."
+            message = "An instance is running for another challenge (get_active_instances shows which)."
         return _instance_status(
             "k8s",
             parsed.get("challenge_id"),

@@ -357,8 +357,9 @@ def _instance_lines(
     reason = instance.get("error") or instance.get("message") or "not running"
     if instance.get("message") and not instance.get("error"):
         advice = (
-            "Stop that instance with `stop_container` if you are done with it, then start "
-            f"this one with `start_container` (challenge_id `{cid}`)."
+            "`get_active_instances` shows which challenge holds it. Stop that instance "
+            "with `stop_container` if you are done with it, then start this one with "
+            f"`start_container` (challenge_id `{cid}`)."
         )
     else:
         advice = f"Start it with `start_container` (challenge_id `{cid}`)."

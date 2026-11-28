@@ -315,6 +315,17 @@ async def get_container_status(challenge_id: int):
 
 
 @_ctfd_tool(
+    "Your running instances: checks the status of every unlocked challenge that has a "
+    "per-player instance and returns the running ones (challenge, connection_info, "
+    "remaining_seconds), plus any it could not check. Use it to find which challenge "
+    "holds your one instance. Read-only: never starts, extends or stops instances."
+)
+async def get_active_instances():
+    client = await _get_client()
+    return await client.get_active_instances()
+
+
+@_ctfd_tool(
     "Extend (renew) your instance's time for a challenge and return its new status. "
     "Supported for ctfd-whale and ctfd-owl; the plugins cap the number of renewals. "
     "Not supported for k8s instances."
