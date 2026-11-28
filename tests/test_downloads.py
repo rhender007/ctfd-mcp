@@ -44,7 +44,9 @@ LIST = [
 class FakeCTFd:
     """Serves the page title, the challenge list/details and attachment bytes."""
 
-    def __init__(self, challenges=None, files=None, title="MCP Test CTF"):
+    def __init__(self, challenges=None, files=None, title="MCP Test CTF", plugin=None):
+        # plugin: (method, path) -> list of (status, json), served in order.
+        self.plugin = {k: list(v) for k, v in (plugin or {}).items()}
         self.challenges = {c["id"]: c for c in (challenges or [WARMUP])}
         self.files = (
             files if files is not None else {"/files/abc123/notes.txt": b"hello\n"}
@@ -70,6 +72,10 @@ class FakeCTFd:
             return httpx.Response(404, json={"success": False})
         if path in self.files:
             return httpx.Response(200, content=self.files[path])
+        queue = self.plugin.get((request.method, path))
+        if queue:
+            status, body = queue[0] if len(queue) == 1 else queue.pop(0)
+            return httpx.Response(status, json=body)
         return httpx.Response(404)
 
 
@@ -345,4 +351,123 @@ def test_download_tool(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
     assert run(download_challenge(name="Warm Up")) == {"folder": "/x"}
-    assert seen == {"challenge_id": None, "name": "Warm Up"}
+    assert seen == {"challenge_id": None, "name": "Warm Up", "start_instance": True}
+
+
+# --- starting the instance during a download ---------------------------------
+
+WHALE = "/api/v1/plugins/ctfd-whale/container"
+DOCKER = {
+    **WARMUP,
+    "id": 20,
+    "name": "Pwn Box",
+    "category": "Pwn",
+    "type": "dynamic_docker",
+    "files": [],
+}
+IDLE = (200, {"success": True, "data": {}})
+RUNNING = (
+    200,
+    {
+        "success": True,
+        "data": {"user_access": "nc 10.0.0.5 31337", "remaining_time": 3600},
+    },
+)
+
+
+def _problem(tmp_path):
+    return (tmp_path / "MCP Test CTF" / "Pwn" / "Pwn Box" / "problem.md").read_text()
+
+
+def test_download_starts_the_instance_and_records_it(make_downloader, tmp_path):
+    fake = FakeCTFd(
+        challenges=[DOCKER],
+        plugin={
+            ("GET", WHALE): [IDLE, RUNNING],  # idle before the start, running after
+            ("POST", WHALE): [(200, {"success": True, "message": "Container created"})],
+        },
+    )
+    result = _download(make_downloader(fake), challenge_id=20)
+
+    assert result["instance"]["started"] is True
+    assert result["instance"]["running"] is True
+    assert result["instance"]["connection_info"] == "nc 10.0.0.5 31337"
+    assert fake.calls.count(("POST", WHALE)) == 1
+    md = _problem(tmp_path)
+    assert "instance_running: true" in md
+    assert 'instance_connection: "nc 10.0.0.5 31337"' in md
+    assert "| Instance | nc 10.0.0.5 31337 |" in md
+    assert "**Instance:** `nc 10.0.0.5 31337`" in md
+    assert "Started by the download at" in md
+    assert "(about 60 min left then)" in md
+    assert "`get_container_status` (challenge_id `20`)" in md
+
+
+def test_download_reuses_a_running_instance(make_downloader, tmp_path):
+    fake = FakeCTFd(challenges=[DOCKER], plugin={("GET", WHALE): [RUNNING]})
+    result = _download(make_downloader(fake), challenge_id=20)
+
+    assert result["instance"]["started"] is False
+    assert ("POST", WHALE) not in fake.calls
+    assert "Already running at" in _problem(tmp_path)
+
+
+def test_download_leaves_another_challenges_instance_alone(make_downloader, tmp_path):
+    busy = (
+        403,
+        {
+            "message": "Container already started but not from this challenge (Web 1)",
+            "success": False,
+        },
+    )
+    fake = FakeCTFd(challenges=[DOCKER], plugin={("GET", WHALE): [busy]})
+    result = _download(make_downloader(fake), challenge_id=20)
+
+    assert result["instance"]["running"] is False
+    assert "not from this challenge" in result["instance"]["message"]
+    assert not [
+        c for c in fake.calls if c[0] in ("POST", "DELETE")
+    ]  # nothing started or stopped
+    md = _problem(tmp_path)
+    assert "**Instance not started:**" in md
+    assert "Stop that instance with `stop_container`" in md
+
+
+def test_download_survives_a_failed_start(make_downloader, tmp_path):
+    fake = FakeCTFd(
+        challenges=[DOCKER],
+        plugin={
+            ("GET", WHALE): [IDLE],
+            ("POST", WHALE): [
+                (403, {"message": "Request Too Fast!", "success": False})
+            ],
+        },
+    )
+    result = _download(make_downloader(fake), challenge_id=20)
+
+    assert result["instance"]["started"] is False
+    assert "Request Too Fast" in result["instance"]["error"]
+    assert (tmp_path / "MCP Test CTF" / "Pwn" / "Pwn Box" / "problem.md").exists()
+    assert (
+        "**Instance not started:** CTFd refused the request: Request Too Fast!"
+        in _problem(tmp_path)
+    )
+
+
+def test_download_without_starting_the_instance(make_downloader, tmp_path):
+    fake = FakeCTFd(challenges=[DOCKER], plugin={("GET", WHALE): [IDLE]})
+    result = _download(make_downloader(fake), challenge_id=20, start_instance=False)
+
+    assert "instance" not in result
+    assert not [c for c in fake.calls if "ctfd-whale" in c[1]]
+    md = _problem(tmp_path)
+    assert "instance_running" not in md
+    assert "start it with `start_container` (challenge_id `20`)" in md
+
+
+def test_download_of_a_standard_challenge_touches_no_instance(make_downloader):
+    fake = FakeCTFd()
+    result = _download(make_downloader(fake), challenge_id=1)
+
+    assert "instance" not in result
+    assert not [c for c in fake.calls if "container" in c[1]]

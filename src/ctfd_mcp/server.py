@@ -254,11 +254,20 @@ async def get_notification_list(since_id: int | None = None, limit: int | None =
     "ID, metadata, prompt, connection, attachment links with SHA-256, hints, how to "
     "submit) plus files/ with the attachments, and refresh the event's README.md "
     "index. Re-running refreshes problem.md and keeps unchanged files; a changed "
-    "attachment is saved next to the old copy. Returns the local paths."
+    "attachment is saved next to the old copy. By default it also starts the "
+    "challenge's per-player instance (reusing one already running for it, never "
+    "stopping one for another challenge) and puts the connection details in "
+    "problem.md; pass start_instance=false to skip. Returns the local paths."
 )
-async def download_challenge(challenge_id: int | None = None, name: str | None = None):
+async def download_challenge(
+    challenge_id: int | None = None,
+    name: str | None = None,
+    start_instance: bool = True,
+):
     client = await _get_client()
-    return await client.download_challenge(challenge_id=challenge_id, name=name)
+    return await client.download_challenge(
+        challenge_id=challenge_id, name=name, start_instance=start_instance
+    )
 
 
 @_ctfd_tool(

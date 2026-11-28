@@ -172,8 +172,14 @@ def render_problem_md(
     details: dict[str, Any],
     files: list[dict[str, Any]],
     downloaded_at: str,
+    instance: dict[str, Any] | None = None,
 ) -> str:
-    """problem.md for one challenge, in the rangesio layout (one Q1 section)."""
+    """
+    problem.md for one challenge, in the rangesio layout (one Q1 section).
+
+    `instance` is the instance status captured during the download (None when
+    no start was attempted).
+    """
     cid = details.get("id")
     name = details.get("name") or f"Challenge {cid}"
     category = details.get("category") or "Uncategorized"
@@ -183,7 +189,8 @@ def render_problem_md(
     attempts_text = (
         f"{attempts} / {max_attempts}" if max_attempts else f"{attempts} (unlimited)"
     )
-    instance = any(t in (details.get("type") or "").lower() for t in INSTANCE_TYPES)
+    has_instance = _has_instance(details)
+    running = bool(instance and instance.get("running"))
 
     front = _front_matter(
         {
@@ -196,7 +203,17 @@ def render_problem_md(
             "solved": solved,
             "has_local_files": bool(files),
             "local_file_count": len(files),
-            "has_instance": instance,
+            "has_instance": has_instance,
+            **(
+                {
+                    "instance_running": running,
+                    "instance_connection": (instance or {}).get("connection_info")
+                    or "",
+                    "instance_expires_at": (instance or {}).get("expires_at") or "",
+                }
+                if has_instance and instance is not None
+                else {}
+            ),
             "questions": 1,
             "generator": GENERATOR,
             "downloaded_at": downloaded_at,
@@ -226,6 +243,7 @@ def render_problem_md(
                 ),
             ),
             ("Author", details.get("attribution")),
+            ("Instance", (instance or {}).get("connection_info") if running else None),
             ("Challenge URL", challenge_url(event, details)),
         ]
     )
@@ -244,17 +262,12 @@ def render_problem_md(
     ]
 
     connection = details.get("connection_info")
-    if connection or instance:
+    if connection or has_instance:
         lines += ["### Connection", ""]
         if connection:
             lines += [str(connection).strip(), ""]
-        if instance:
-            lines += [
-                f"This challenge runs a per-player instance: start it with `start_container` "
-                f"(challenge_id `{cid}`), then use `get_container_status` for the connection "
-                "details and time left.",
-                "",
-            ]
+        if has_instance:
+            lines += _instance_lines(cid, instance, downloaded_at)
 
     if files:
         lines += [
@@ -299,6 +312,56 @@ def render_problem_md(
         "",
     ]
     return front + "\n" + "\n".join(lines).rstrip() + "\n"
+
+
+def _has_instance(details: dict[str, Any]) -> bool:
+    return any(t in (details.get("type") or "").lower() for t in INSTANCE_TYPES)
+
+
+def _instance_lines(
+    cid: Any, instance: dict[str, Any] | None, downloaded_at: str
+) -> list[str]:
+    """The Connection section's instance part, as captured at download time."""
+    refresh = (
+        f"Instances expire and can move when restarted: use `get_container_status` "
+        f"(challenge_id `{cid}`) for the current details, `extend_container` for more time."
+    )
+    if instance is None:
+        return [
+            f"This challenge runs a per-player instance: start it with `start_container` "
+            f"(challenge_id `{cid}`), then use `get_container_status` for the connection "
+            "details and time left.",
+            "",
+        ]
+    if instance.get("running"):
+        how = (
+            "Started by the download" if instance.get("started") else "Already running"
+        )
+        when = f"{how} at {downloaded_at}"
+        if instance.get("expires_at"):
+            when += f"; expires {instance['expires_at']}"
+            if instance.get("remaining_seconds") is not None:
+                minutes = round(instance["remaining_seconds"] / 60)
+                when += f" (about {minutes} min left then)"
+        access = instance.get("connection_info")
+        return [
+            f"**Instance:** `{access}`"
+            if access
+            else "**Instance:** running (no connection details reported)",
+            "",
+            when + ".",
+            refresh,
+            "",
+        ]
+    reason = instance.get("error") or instance.get("message") or "not running"
+    if instance.get("message") and not instance.get("error"):
+        advice = (
+            "Stop that instance with `stop_container` if you are done with it, then start "
+            f"this one with `start_container` (challenge_id `{cid}`)."
+        )
+    else:
+        advice = f"Start it with `start_container` (challenge_id `{cid}`)."
+    return [f"**Instance not started:** {reason}", "", advice, ""]
 
 
 def render_event_readme(event: EventInfo, state: dict[str, Any]) -> str:
@@ -423,7 +486,10 @@ class DownloadMixin:
         return int(matches[0]["id"])
 
     async def download_challenge(
-        self, challenge_id: int | None = None, name: str | None = None
+        self,
+        challenge_id: int | None = None,
+        name: str | None = None,
+        start_instance: bool = True,
     ) -> dict[str, Any]:
         """
         Download a challenge (by id, or by exact name) into
@@ -431,6 +497,12 @@ class DownloadMixin:
         files/, and refresh the event's README.md index. Safe to re-run: the
         problem.md is regenerated (new hints, solve counts), unchanged files are
         kept, and a changed attachment is saved next to the old one.
+
+        With `start_instance` (the default), a challenge with a per-player
+        instance gets it started after the attachments are downloaded, and its
+        connection details go into problem.md. A running instance for this
+        challenge is reused; one for another challenge is never stopped. Instance
+        problems are reported, never fatal to the download.
         """
         cid = await self._resolve_challenge_id(challenge_id, name)
         details = await self.get_challenge(cid)
@@ -485,19 +557,19 @@ class DownloadMixin:
                 )
             )
 
+        # After the attachments, so a slow download does not eat instance time.
+        instance = None
+        if start_instance and _has_instance(details):
+            instance = await self._prepare_instance(cid)
+
         problem_path = chal_dir / "problem.md"
         warnings = []
+        content = render_problem_md(event, details, results, downloaded_at, instance)
         if _is_ours(problem_path):
-            problem_path.write_text(
-                render_problem_md(event, details, results, downloaded_at),
-                encoding="utf-8",
-            )
+            problem_path.write_text(content, encoding="utf-8")
         else:
             problem_path = chal_dir / "problem.ctfd.md"
-            problem_path.write_text(
-                render_problem_md(event, details, results, downloaded_at),
-                encoding="utf-8",
-            )
+            problem_path.write_text(content, encoding="utf-8")
             warnings.append(
                 "problem.md exists and was not written by ctfd-mcp; wrote problem.ctfd.md instead."
             )
@@ -538,9 +610,44 @@ class DownloadMixin:
                 for r in results
             ],
         }
+        if instance is not None:
+            result["instance"] = {
+                k: v
+                for k, v in instance.items()
+                if k
+                in (
+                    "backend",
+                    "running",
+                    "started",
+                    "connection_info",
+                    "remaining_seconds",
+                    "expires_at",
+                    "message",
+                    "error",
+                )
+                and v is not None
+            }
         if warnings:
             result["warnings"] = warnings
         return result
+
+    async def _prepare_instance(self, cid: int) -> dict[str, Any]:
+        """Reuse a running instance for this challenge, else start one; never stop one."""
+        try:
+            status = await self.get_container_status(cid)
+        except CTFdClientError:
+            status = None  # no status route (legacy plugin): try starting anyway
+        if status and (status.get("running") or status.get("message")):
+            # Running here, or running for another challenge: leave it alone.
+            return {**status, "started": False}
+        try:
+            started = await self.start_container(cid)
+        except CTFdClientError as exc:
+            return {"running": False, "started": False, "error": str(exc)}
+        running = started.get("running")
+        if running is None:  # legacy/k8s start results have no "running" flag
+            running = bool(started.get("connection_info"))
+        return {**started, "running": running, "started": True}
 
     async def _download_attachment(
         self,
