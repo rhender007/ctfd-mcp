@@ -37,8 +37,8 @@ Tests are grouped by area:
 | `tests/support.py` | `run()` helper for calling async code |
 | `tests/test_auth.py` | token/session/password auth, CSRF, login redirects, `check_auth` |
 | `tests/test_challenges.py` | challenge list/details (attempts, hints), flag submission |
-| `tests/test_hints.py` | `unlocked_hints`, `get_hint` |
-| `tests/test_notifications.py` | `notifications` |
+| `tests/test_hints.py` | `get_challenge_hints`, `get_hint` |
+| `tests/test_notifications.py` | `get_notification_list` |
 | `tests/test_scoreboard.py` | scoreboard (your position), `my_progress` |
 | `tests/test_containers.py` | ctfd-whale, ctfd-owl and k8s instances |
 | `tests/test_http.py` | error mapping, trimmed error bodies, GET retries |

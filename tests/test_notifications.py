@@ -5,7 +5,7 @@ import pytest
 from support import run
 
 from ctfd_mcp.ctfd_client import AuthError
-from ctfd_mcp.server import notifications
+from ctfd_mcp.server import get_notification_list
 
 
 def _notification(nid: int, title: str, content: str) -> dict:
@@ -43,7 +43,7 @@ def test_notifications_newest_first_with_cursor(make_client):
     calls: list = []
     client = make_client(_transport(ANNOUNCEMENTS, calls))
     try:
-        result = run(client.get_notifications(limit=2))
+        result = run(client.get_notification_list(limit=2))
     finally:
         run(client.aclose())
 
@@ -70,7 +70,7 @@ def test_notifications_since_id_is_sent_and_kept_when_nothing_new(make_client):
     calls: list = []
     client = make_client(_transport([], calls))
     try:
-        result = run(client.get_notifications(since_id=3))
+        result = run(client.get_notification_list(since_id=3))
     finally:
         run(client.aclose())
 
@@ -82,7 +82,7 @@ def test_notifications_since_id_is_sent_and_kept_when_nothing_new(make_client):
 def test_notifications_without_limit_returns_all(make_client, limit):
     client = make_client(_transport(ANNOUNCEMENTS, []))
     try:
-        result = run(client.get_notifications(limit=limit))
+        result = run(client.get_notification_list(limit=limit))
     finally:
         run(client.aclose())
 
@@ -92,7 +92,7 @@ def test_notifications_without_limit_returns_all(make_client, limit):
 def test_notifications_empty_board(make_client):
     client = make_client(_transport([], []))
     try:
-        result = run(client.get_notifications())
+        result = run(client.get_notification_list())
     finally:
         run(client.aclose())
 
@@ -103,7 +103,7 @@ def test_notifications_tool(monkeypatch: pytest.MonkeyPatch):
     seen: dict = {}
 
     class StubClient:
-        async def get_notifications(self, since_id=None, limit=20):
+        async def get_notification_list(self, since_id=None, limit=20):
             seen.update(since_id=since_id, limit=limit)
             return {"total": 0, "latest_id": None, "notifications": []}
 
@@ -111,13 +111,13 @@ def test_notifications_tool(monkeypatch: pytest.MonkeyPatch):
         return StubClient()
 
     monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
-    assert run(notifications(since_id=4, limit=5))["total"] == 0
+    assert run(get_notification_list(since_id=4, limit=5))["total"] == 0
     assert seen == {"since_id": 4, "limit": 5}
 
 
 def test_notifications_tool_maps_errors(monkeypatch: pytest.MonkeyPatch):
     class StubClient:
-        async def get_notifications(self, **_):
+        async def get_notification_list(self, **_):
             raise AuthError("bad")
 
     async def stub():
@@ -125,4 +125,4 @@ def test_notifications_tool_maps_errors(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
     with pytest.raises(RuntimeError, match="Auth failed: bad"):
-        run(notifications())
+        run(get_notification_list())

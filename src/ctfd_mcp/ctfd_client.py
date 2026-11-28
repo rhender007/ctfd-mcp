@@ -207,7 +207,7 @@ class CTFdClient(ContainerMixin):
         """
         return bool(self.config.session_cookie or self._has_logged_in)
 
-    async def list_challenges(
+    async def get_challenge_list(
         self, category: str | None = None, only_unsolved: bool = False
     ) -> list[dict[str, Any]]:
         """List challenges the user can see, optionally filtered by category and solve state."""
@@ -267,7 +267,9 @@ class CTFdClient(ContainerMixin):
             "hints": [_normalize_hint(h) for h in data.get("hints") or []],
         }
 
-    async def submit_flag(self, challenge_id: int, flag: str) -> dict[str, Any]:
+    async def post_challenge_attempt(
+        self, challenge_id: int, flag: str
+    ) -> dict[str, Any]:
         """
         Attempt a flag submission for a challenge.
 
@@ -291,7 +293,7 @@ class CTFdClient(ContainerMixin):
             result["retry_after"] = payload["_retry_after"]
         return result
 
-    async def get_scoreboard(
+    async def get_scoreboard_list(
         self, limit: int | None = 10, neighbors: int = 2
     ) -> dict[str, Any]:
         """
@@ -379,7 +381,7 @@ class CTFdClient(ContainerMixin):
             return {"id": hint_id, "unlocked": False, "message": data.get("message")}
         return {**_normalize_hint(data), "challenge_id": data.get("challenge_id")}
 
-    async def get_unlocked_hints(self, challenge_id: int) -> dict[str, Any]:
+    async def get_challenge_hints(self, challenge_id: int) -> dict[str, Any]:
         """
         Unlocked hints of a challenge with their content, plus the locked ones
         (id, title, cost) so you can decide what to unlock in the CTFd UI.
@@ -403,7 +405,7 @@ class CTFdClient(ContainerMixin):
             ],
         }
 
-    async def get_notifications(
+    async def get_notification_list(
         self, since_id: int | None = None, limit: int | None = 20
     ) -> dict[str, Any]:
         """

@@ -1,11 +1,11 @@
-"""Reading hints: unlocked_hints(challenge_id) and get_hint(hint_id). Nothing is unlocked."""
+"""Reading hints: get_challenge_hints(challenge_id) and get_hint(hint_id). Nothing is unlocked."""
 
 import httpx
 import pytest
 from support import run
 
 from ctfd_mcp.ctfd_client import NotFoundError
-from ctfd_mcp.server import get_hint, unlocked_hints
+from ctfd_mcp.server import get_challenge_hints, get_hint
 
 
 def _hint_transport(status_code: int, body: dict, calls: list | None = None):
@@ -126,7 +126,7 @@ def test_unlocked_hints_splits_unlocked_and_locked(make_client):
 
     client = make_client(httpx.MockTransport(handler))
     try:
-        result = run(client.get_unlocked_hints(5))
+        result = run(client.get_challenge_hints(5))
     finally:
         run(client.aclose())
 
@@ -147,7 +147,7 @@ def test_unlocked_hints_none(make_client):
 
     client = make_client(httpx.MockTransport(handler))
     try:
-        result = run(client.get_unlocked_hints(5))
+        result = run(client.get_challenge_hints(5))
     finally:
         run(client.aclose())
 
@@ -156,7 +156,7 @@ def test_unlocked_hints_none(make_client):
 
 def test_hint_tools(monkeypatch: pytest.MonkeyPatch):
     class StubClient:
-        async def get_unlocked_hints(self, challenge_id):
+        async def get_challenge_hints(self, challenge_id):
             return {"challenge_id": challenge_id}
 
         async def get_hint(self, hint_id):
@@ -166,6 +166,6 @@ def test_hint_tools(monkeypatch: pytest.MonkeyPatch):
         return StubClient()
 
     monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
-    assert run(unlocked_hints(5)) == {"challenge_id": 5}
+    assert run(get_challenge_hints(5)) == {"challenge_id": 5}
     with pytest.raises(RuntimeError, match="Not found: missing"):
         run(get_hint(7))

@@ -98,9 +98,11 @@ def _ctfd_tool(description: str):
 
 
 @_ctfd_tool("List visible challenges. Optional filter by category and unsolved only.")
-async def list_challenges(category: str | None = None, only_unsolved: bool = False):
+async def get_challenge_list(category: str | None = None, only_unsolved: bool = False):
     client = await _get_client()
-    return await client.list_challenges(category=category, only_unsolved=only_unsolved)
+    return await client.get_challenge_list(
+        category=category, only_unsolved=only_unsolved
+    )
 
 
 @_ctfd_tool(
@@ -108,7 +110,7 @@ async def list_challenges(category: str | None = None, only_unsolved: bool = Fal
     "attempts / max_attempts / attempts_remaining (null = unlimited) and hints "
     "(content only for unlocked hints)."
 )
-async def challenge_details(challenge_id: int):
+async def get_challenge(challenge_id: int):
     client = await _get_client()
     return await client.get_challenge(challenge_id)
 
@@ -118,9 +120,9 @@ async def challenge_details(challenge_id: int):
     "plus the locked ones (id, title, cost). Never unlocks anything: unlocking can "
     "cost points, so the user does it in the CTFd UI."
 )
-async def unlocked_hints(challenge_id: int):
+async def get_challenge_hints(challenge_id: int):
     client = await _get_client()
-    return await client.get_unlocked_hints(challenge_id)
+    return await client.get_challenge_hints(challenge_id)
 
 
 @_ctfd_tool(
@@ -137,11 +139,11 @@ async def get_hint(hint_id: int):
     "Submit a flag for a challenge ID. Returns CTFd's status and message: "
     "correct, incorrect, already_solved, partial, or a refusal such as paused, "
     "ratelimited (too fast, or no tries remaining: stop guessing) and forbidden "
-    "(e.g. the CTF has ended). Check attempts_remaining in challenge_details first."
+    "(e.g. the CTF has ended). Check attempts_remaining in get_challenge first."
 )
-async def submit_flag(challenge_id: int, flag: str):
+async def post_challenge_attempt(challenge_id: int, flag: str):
     client = await _get_client()
-    return await client.submit_flag(challenge_id, flag)
+    return await client.post_challenge_attempt(challenge_id, flag)
 
 
 @_ctfd_tool(
@@ -164,9 +166,9 @@ async def check_auth():
     "if you are outside the top `limit`, `around_me` lists you with `neighbors` rows "
     "above and below (default 2)."
 )
-async def scoreboard(limit: int | None = 10, neighbors: int = 2):
+async def get_scoreboard_list(limit: int | None = 10, neighbors: int = 2):
     client = await _get_client()
-    return await client.get_scoreboard(limit=limit, neighbors=neighbors)
+    return await client.get_scoreboard_list(limit=limit, neighbors=neighbors)
 
 
 @_ctfd_tool(
@@ -183,9 +185,9 @@ async def my_progress():
     "newest first, up to `limit` (default 20; 0 or null for all). Pass the returned "
     "`latest_id` as `since_id` next time to get only new ones."
 )
-async def notifications(since_id: int | None = None, limit: int | None = 20):
+async def get_notification_list(since_id: int | None = None, limit: int | None = 20):
     client = await _get_client()
-    return await client.get_notifications(since_id=since_id, limit=limit)
+    return await client.get_notification_list(since_id=since_id, limit=limit)
 
 
 @_ctfd_tool("Unified start: detects plugin (whale/ctfd-owl/k8s) and starts container.")

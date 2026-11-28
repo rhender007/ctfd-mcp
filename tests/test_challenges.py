@@ -31,7 +31,7 @@ def test_list_challenges_filters(make_client):
     transport = httpx.MockTransport(handler)
     client = make_client(transport)
     try:
-        results = run(client.list_challenges(category="pwn", only_unsolved=True))
+        results = run(client.get_challenge_list(category="pwn", only_unsolved=True))
         assert len(results) == 1
         assert results[0]["id"] == 2
     finally:
@@ -81,7 +81,7 @@ def test_submit_flag_returns_ctfd_refusals(make_client, status_code, data):
     cfg = Config(base_url="https://ctfd.example.com", session_cookie="s")
     client = make_client(_attempt_handler(response, calls), config=cfg)
     try:
-        result = run(client.submit_flag(1, "flag{guess}"))
+        result = run(client.post_challenge_attempt(1, "flag{guess}"))
     finally:
         run(client.aclose())
 
@@ -104,7 +104,7 @@ def test_submit_flag_too_fast_includes_retry_after(make_client):
     )
     client = make_client(_attempt_handler(response))
     try:
-        result = run(client.submit_flag(1, "flag{guess}"))
+        result = run(client.post_challenge_attempt(1, "flag{guess}"))
     finally:
         run(client.aclose())
 
@@ -117,7 +117,7 @@ def test_submit_flag_ctf_ended_is_forbidden_not_auth_error(make_client):
     response = httpx.Response(403, json={"message": "Example CTF has ended"})
     client = make_client(_attempt_handler(response))
     try:
-        result = run(client.submit_flag(1, "flag{late}"))
+        result = run(client.post_challenge_attempt(1, "flag{late}"))
     finally:
         run(client.aclose())
 
@@ -131,7 +131,7 @@ def test_submit_flag_html_403_is_still_an_auth_error(make_client):
     client = make_client(_attempt_handler(response))
     try:
         with pytest.raises(AuthError, match="Unauthorized"):
-            run(client.submit_flag(1, "flag{x}"))
+            run(client.post_challenge_attempt(1, "flag{x}"))
     finally:
         run(client.aclose())
 
@@ -146,7 +146,7 @@ def test_submit_flag_passes_partial_status(make_client):
     )
     client = make_client(_attempt_handler(response))
     try:
-        result = run(client.submit_flag(1, "flag{half}"))
+        result = run(client.post_challenge_attempt(1, "flag{half}"))
     finally:
         run(client.aclose())
 

@@ -5,7 +5,7 @@ import pytest
 from support import run
 
 from ctfd_mcp.ctfd_client import AuthError
-from ctfd_mcp.server import my_progress, scoreboard
+from ctfd_mcp.server import get_scoreboard_list, my_progress
 
 SCOREBOARD_USERS = [
     {
@@ -57,7 +57,7 @@ def test_scoreboard_truncates_and_normalizes(make_client):
     me = {"id": 99, "name": "nobody", "team_id": None}
     client = make_client(_scoreboard_handler(SCOREBOARD_USERS, me, calls))
     try:
-        result = run(client.get_scoreboard(limit=2))
+        result = run(client.get_scoreboard_list(limit=2))
     finally:
         run(client.aclose())
 
@@ -90,7 +90,7 @@ def test_scoreboard_without_limit_returns_all(make_client, limit):
     me = {"id": 12, "name": "carol"}
     client = make_client(_scoreboard_handler(SCOREBOARD_USERS, me))
     try:
-        result = run(client.get_scoreboard(limit=limit))
+        result = run(client.get_scoreboard_list(limit=limit))
     finally:
         run(client.aclose())
 
@@ -104,7 +104,7 @@ def test_scoreboard_marks_me_inside_top(make_client):
     me = {"id": 11, "name": "bob", "team_id": None}
     client = make_client(_scoreboard_handler(SCOREBOARD_USERS, me))
     try:
-        result = run(client.get_scoreboard(limit=10))
+        result = run(client.get_scoreboard_list(limit=10))
     finally:
         run(client.aclose())
 
@@ -120,7 +120,7 @@ def test_scoreboard_around_me_outside_top(make_client):
     me = {"id": 107, "name": "player7", "team_id": None}
     client = make_client(_scoreboard_handler(_ranked(12), me))
     try:
-        result = run(client.get_scoreboard(limit=3, neighbors=2))
+        result = run(client.get_scoreboard_list(limit=3, neighbors=2))
     finally:
         run(client.aclose())
 
@@ -137,7 +137,7 @@ def test_scoreboard_around_me_does_not_repeat_top_rows(make_client):
     me = {"id": 104, "name": "player4"}
     client = make_client(_scoreboard_handler(_ranked(12), me))
     try:
-        result = run(client.get_scoreboard(limit=3, neighbors=2))
+        result = run(client.get_scoreboard_list(limit=3, neighbors=2))
     finally:
         run(client.aclose())
 
@@ -148,7 +148,7 @@ def test_scoreboard_around_me_clipped_at_last_place(make_client):
     me = {"id": 112, "name": "player12"}
     client = make_client(_scoreboard_handler(_ranked(12), me))
     try:
-        result = run(client.get_scoreboard(limit=3, neighbors=2))
+        result = run(client.get_scoreboard_list(limit=3, neighbors=2))
     finally:
         run(client.aclose())
 
@@ -159,7 +159,7 @@ def test_scoreboard_neighbors_zero_shows_only_me(make_client):
     me = {"id": 107, "name": "player7"}
     client = make_client(_scoreboard_handler(_ranked(12), me))
     try:
-        result = run(client.get_scoreboard(limit=3, neighbors=0))
+        result = run(client.get_scoreboard_list(limit=3, neighbors=0))
     finally:
         run(client.aclose())
 
@@ -191,7 +191,7 @@ def test_scoreboard_team_mode_matches_team_not_user_id(make_client):
     me = {"id": 1, "name": "alice", "team_id": 7}
     client = make_client(_scoreboard_handler(standings, me))
     try:
-        result = run(client.get_scoreboard())
+        result = run(client.get_scoreboard_list())
     finally:
         run(client.aclose())
 
@@ -204,7 +204,7 @@ def test_scoreboard_team_mode_matches_team_not_user_id(make_client):
 def test_scoreboard_still_returned_when_me_lookup_fails(make_client):
     client = make_client(_scoreboard_handler(SCOREBOARD_USERS, me=None))
     try:
-        result = run(client.get_scoreboard())
+        result = run(client.get_scoreboard_list())
     finally:
         run(client.aclose())
 
@@ -220,7 +220,7 @@ def test_scoreboard_hidden_explains_auth_error(make_client):
     client = make_client(httpx.MockTransport(handler))
     try:
         with pytest.raises(AuthError, match="may have hidden scores"):
-            run(client.get_scoreboard())
+            run(client.get_scoreboard_list())
     finally:
         run(client.aclose())
 
@@ -229,7 +229,7 @@ def test_scoreboard_empty(make_client):
     me = {"id": 10, "name": "alice"}
     client = make_client(_scoreboard_handler([], me))
     try:
-        result = run(client.get_scoreboard())
+        result = run(client.get_scoreboard_list())
     finally:
         run(client.aclose())
 
@@ -401,7 +401,7 @@ def test_server_scoreboard_and_progress_tools(monkeypatch: pytest.MonkeyPatch):
     seen: dict[str, object] = {}
 
     class StubClient:
-        async def get_scoreboard(self, limit=10, neighbors=2):
+        async def get_scoreboard_list(self, limit=10, neighbors=2):
             seen["limit"] = limit
             seen["neighbors"] = neighbors
             return {"total": 0, "standings": []}
@@ -414,6 +414,9 @@ def test_server_scoreboard_and_progress_tools(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr("ctfd_mcp.server._get_client", fake_get_client)
 
-    assert run(scoreboard(limit=5, neighbors=1)) == {"total": 0, "standings": []}
+    assert run(get_scoreboard_list(limit=5, neighbors=1)) == {
+        "total": 0,
+        "standings": [],
+    }
     assert seen == {"limit": 5, "neighbors": 1}
     assert run(my_progress()) == {"solve_count": 0}

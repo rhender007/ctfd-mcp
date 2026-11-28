@@ -98,7 +98,7 @@ def test_token_auth_headers_and_no_csrf(make_client):
     try:
         detail = run(client.get_challenge(123))
         assert detail.get("id") == 123
-        result = run(client.submit_flag(123, "flag{test}"))
+        result = run(client.post_challenge_attempt(123, "flag{test}"))
         assert result.get("status") == "correct"
     finally:
         run(client.aclose())
@@ -147,7 +147,7 @@ def test_session_cookie_csrf_refresh_on_403(make_client):
     client = make_client(transport, config=cfg)
     client._csrf_token = "stale"
     try:
-        result = run(client.submit_flag(1, "flag{test}"))
+        result = run(client.post_challenge_attempt(1, "flag{test}"))
         assert result.get("status") == "correct"
     finally:
         run(client.aclose())
@@ -185,7 +185,7 @@ def test_session_cookie_fetches_csrf_token(make_client):
     cfg = Config(base_url="https://ctfd.example.com", session_cookie="session")
     client = make_client(transport, config=cfg)
     try:
-        result = run(client.submit_flag(1, "flag{test}"))
+        result = run(client.post_challenge_attempt(1, "flag{test}"))
         assert result.get("status") == "correct"
     finally:
         run(client.aclose())
@@ -410,7 +410,7 @@ def test_password_login_success(make_client):
     transport = _login_handler(calls, login_ok=True, api_responses=[CHALLENGES_OK])
     client = make_client(transport, config=PASSWORD_CONFIG)
     try:
-        result = run(client.list_challenges())
+        result = run(client.get_challenge_list())
     finally:
         run(client.aclose())
 
@@ -424,7 +424,7 @@ def test_password_login_wrong_password_raises_clear_error(make_client):
     client = make_client(transport, config=PASSWORD_CONFIG)
     try:
         with pytest.raises(AuthError, match="rejected the username or password"):
-            run(client.list_challenges())
+            run(client.get_challenge_list())
     finally:
         run(client.aclose())
 
@@ -441,7 +441,7 @@ def test_password_mode_relogs_in_when_session_expires(make_client):
     )
     client = make_client(transport, config=PASSWORD_CONFIG)
     try:
-        result = run(client.list_challenges())
+        result = run(client.get_challenge_list())
     finally:
         run(client.aclose())
 
@@ -466,7 +466,7 @@ def test_expired_session_reports_login_redirect(make_client):
     client = make_client(httpx.MockTransport(handler), config=cfg)
     try:
         with pytest.raises(AuthError, match="login page"):
-            run(client.list_challenges())
+            run(client.get_challenge_list())
     finally:
         run(client.aclose())
 
@@ -513,7 +513,7 @@ def test_parallel_first_calls_log_in_once(make_client):
     client = make_client(_racing_login_transport(state), config=PASSWORD_CONFIG)
 
     async def three_calls():
-        return await asyncio.gather(*(client.list_challenges() for _ in range(3)))
+        return await asyncio.gather(*(client.get_challenge_list() for _ in range(3)))
 
     try:
         results = run(three_calls())
@@ -529,9 +529,9 @@ def test_parallel_expired_session_relogs_in_once(make_client):
     client = make_client(_racing_login_transport(state), config=PASSWORD_CONFIG)
 
     async def scenario():
-        await client.list_challenges()  # initial login
+        await client.get_challenge_list()  # initial login
         state["expired"] = True  # the session expires mid-event
-        return await asyncio.gather(*(client.list_challenges() for _ in range(3)))
+        return await asyncio.gather(*(client.get_challenge_list() for _ in range(3)))
 
     try:
         results = run(scenario())
@@ -557,7 +557,7 @@ def test_password_login_rejected_nonce_is_a_failure(make_client):
     client = make_client(httpx.MockTransport(handler), config=PASSWORD_CONFIG)
     try:
         with pytest.raises(AuthError, match="HTTP 403"):
-            run(client.list_challenges())
+            run(client.get_challenge_list())
     finally:
         run(client.aclose())
 

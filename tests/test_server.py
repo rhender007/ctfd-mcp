@@ -14,14 +14,14 @@ from ctfd_mcp.ctfd_client import (
 from ctfd_mcp.server import (
     _challenge_markdown,
     _format_error,
-    challenge_details,
     check_auth,
-    list_challenges,
+    get_challenge,
+    get_challenge_list,
+    get_scoreboard_list,
     my_progress,
-    scoreboard,
+    post_challenge_attempt,
     start_container,
     stop_container,
-    submit_flag,
 )
 
 
@@ -56,9 +56,9 @@ def test_server_tools_format_config_errors(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr("ctfd_mcp.server._get_client", missing_config)
     with pytest.raises(RuntimeError, match="Configuration error: CTFD_URL is not set"):
-        run(list_challenges())
+        run(get_challenge_list())
     with pytest.raises(RuntimeError, match="Configuration error"):
-        run(scoreboard())
+        run(get_scoreboard_list())
 
 
 def test_server_check_auth_tool(monkeypatch: pytest.MonkeyPatch):
@@ -117,13 +117,13 @@ def test_challenge_markdown_formatting():
 
 def test_server_tools_map_errors(monkeypatch: pytest.MonkeyPatch):
     class StubClient:
-        async def list_challenges(self, **_):
+        async def get_challenge_list(self, **_):
             raise AuthError("bad")
 
         async def get_challenge(self, *_):
             raise NotFoundError("missing")
 
-        async def submit_flag(self, *_):
+        async def post_challenge_attempt(self, *_):
             raise CTFdClientError("boom")
 
         async def start_container(self, *_):
@@ -132,7 +132,7 @@ def test_server_tools_map_errors(monkeypatch: pytest.MonkeyPatch):
         async def stop_container(self, *_, **__):
             raise CTFdClientError("stop")
 
-        async def get_scoreboard(self, **_):
+        async def get_scoreboard_list(self, **_):
             raise AuthError("hidden")
 
         async def get_progress(self):
@@ -144,18 +144,18 @@ def test_server_tools_map_errors(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("ctfd_mcp.server._get_client", fake_get_client)
 
     with pytest.raises(RuntimeError, match="Auth failed"):
-        run(list_challenges())
+        run(get_challenge_list())
     with pytest.raises(RuntimeError, match="Not found"):
-        run(challenge_details(1))
+        run(get_challenge(1))
     with pytest.raises(RuntimeError, match="CTFd API error: boom"):
-        run(submit_flag(1, "flag"))
+        run(post_challenge_attempt(1, "flag"))
     with pytest.raises(RuntimeError, match="Rate limited"):
         run(start_container(1))
     with pytest.raises(RuntimeError, match="CTFd API error: stop"):
         run(stop_container(container_id=1))
     with pytest.raises(RuntimeError, match="Auth failed: hidden"):
-        run(scoreboard())
+        run(get_scoreboard_list())
     with pytest.raises(RuntimeError, match="CTFd API error: progress"):
         run(my_progress())
     with pytest.raises(RuntimeError, match="CTFd API error: boom"):
-        run(submit_flag(1, "flag"))
+        run(post_challenge_attempt(1, "flag"))

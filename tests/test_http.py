@@ -129,7 +129,7 @@ def test_403_with_a_reason_is_forbidden_not_bad_credentials(make_client):
     client = make_client(_status_transport(403, {"message": "MCP Test CTF has ended"}))
     try:
         with pytest.raises(ForbiddenError) as exc:
-            run(client.list_challenges())
+            run(client.get_challenge_list())
     finally:
         run(client.aclose())
 
@@ -262,7 +262,7 @@ def test_flag_submission_is_never_retried(make_client):
     client = make_client(transport)
     try:
         with pytest.raises(CTFdClientError, match="CTFd error 503"):
-            run(client.submit_flag(1, "flag{x}"))
+            run(client.post_challenge_attempt(1, "flag{x}"))
     finally:
         run(client.aclose())
 
