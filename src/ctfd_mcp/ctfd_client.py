@@ -486,6 +486,93 @@ class CTFdClient(ContainerMixin):
             ],
         }
 
+    async def get_scoreboard_detail(
+        self, count: int = 10, recent: int = 3, bracket_id: int | None = None
+    ) -> dict[str, Any]:
+        """
+        The top `count` accounts (1-50) with their solve timelines
+        (GET /api/v1/scoreboard/top/{count}).
+
+        For each: solve_count, last_solve and the `recent` latest solves with
+        challenge names, so you can see what the leaders are solving right now.
+        Awards are left out of the solves. Your own row is marked `me: true`.
+        """
+        count = max(1, min(int(count), 50))
+        params = {"bracket_id": bracket_id} if bracket_id is not None else None
+        try:
+            payload = await self._request(
+                "GET", f"/api/v1/scoreboard/top/{count}", params=params
+            )
+        except ForbiddenError:
+            raise
+        except AuthError as exc:
+            raise AuthError(
+                "Scoreboard is not accessible. The organizers may have hidden "
+                f"scores, or the credentials were rejected ({exc})"
+            ) from exc
+
+        # CTFd keys the response by position: {"1": {...}, "2": {...}}.
+        data = payload.get("data") or {}
+        ranked = sorted(
+            (int(pos), entry)
+            for pos, entry in data.items()
+            if str(pos).isdigit() and isinstance(entry, dict)
+        )
+        names = await self._challenge_names()
+        my_account_id = await self._my_account_id()
+
+        standings = []
+        for pos, entry in ranked:
+            solves = sorted(
+                (
+                    s
+                    for s in entry.get("solves") or []
+                    if isinstance(s, dict) and s.get("challenge_id") is not None
+                ),
+                key=lambda s: s.get("date") or "",
+            )
+            row: dict[str, Any] = {
+                "pos": pos,
+                "name": entry.get("name"),
+                "score": entry.get("score"),
+                "account_id": entry.get("id"),
+                "solve_count": len(solves),
+                "last_solve": solves[-1].get("date") if solves else None,
+                "recent_solves": [
+                    {
+                        "challenge_id": s.get("challenge_id"),
+                        "challenge": names.get(s.get("challenge_id")),
+                        "value": s.get("value"),
+                        "date": s.get("date"),
+                    }
+                    for s in reversed(solves[-recent:] if recent > 0 else [])
+                ],
+            }
+            if entry.get("bracket_name"):
+                row["bracket"] = entry.get("bracket_name")
+            if my_account_id is not None and entry.get("id") == my_account_id:
+                row["me"] = True
+            standings.append(row)
+        return {"count": len(standings), "standings": standings}
+
+    async def _challenge_names(self) -> dict[Any, str]:
+        """Challenge id -> name, best effort (empty if the list is unavailable)."""
+        try:
+            challenges = await self.get_challenge_list()
+        except CTFdClientError:
+            return {}
+        return {
+            c["id"]: c["name"] for c in challenges if c.get("id") and not c["locked"]
+        }
+
+    async def _my_account_id(self) -> Any:
+        """The scoreboard account id: your team's in team mode. None if unknown."""
+        try:
+            me = await self._get_me()
+        except CTFdClientError:
+            return None
+        return me.get("team_id") or me.get("id")
+
     async def _get_me(self) -> dict[str, Any]:
         payload = await self._request("GET", "/api/v1/users/me")
         data = payload.get("data")

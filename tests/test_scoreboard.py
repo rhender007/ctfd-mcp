@@ -5,7 +5,7 @@ import pytest
 from support import run
 
 from ctfd_mcp.ctfd_client import AuthError
-from ctfd_mcp.server import get_scoreboard_list, my_progress
+from ctfd_mcp.server import get_scoreboard_detail, get_scoreboard_list, my_progress
 
 SCOREBOARD_USERS = [
     {
@@ -420,3 +420,194 @@ def test_server_scoreboard_and_progress_tools(monkeypatch: pytest.MonkeyPatch):
     }
     assert seen == {"limit": 5, "neighbors": 1}
     assert run(my_progress()) == {"solve_count": 0}
+
+
+# --- get_scoreboard_detail (GET /api/v1/scoreboard/top/{count}) ---
+
+
+def _solve_entry(challenge_id, value, date):
+    return {
+        "challenge_id": challenge_id,
+        "account_id": 0,
+        "team_id": None,
+        "user_id": None,
+        "value": value,
+        "date": date,
+    }
+
+
+# CTFd 3.8 shape: keyed by position, solves and awards (challenge_id None) by date.
+TOP = {
+    "2": {
+        "id": 11,
+        "account_url": "/users/11",
+        "name": "bob",
+        "score": 300,
+        "bracket_id": 1,
+        "bracket_name": "Students",
+        "solves": [_solve_entry(1, 100, "2026-11-01T09:00:00+00:00")],
+    },
+    "1": {
+        "id": 10,
+        "account_url": "/users/10",
+        "name": "alice",
+        "score": 650,
+        "bracket_id": None,
+        "bracket_name": None,
+        "solves": [
+            _solve_entry(1, 100, "2026-11-01T08:00:00+00:00"),
+            _solve_entry(None, 50, "2026-11-01T08:30:00+00:00"),  # an award
+            _solve_entry(2, 200, "2026-11-01T10:00:00+00:00"),
+            _solve_entry(3, 300, "2026-11-01T12:00:00+00:00"),
+        ],
+    },
+}
+CHALLENGES = [
+    {"id": 1, "name": "Warmup", "type": "standard", "category": "web"},
+    {"id": 2, "name": "Crypto 200", "type": "standard", "category": "crypto"},
+    {"id": 3, "name": "Pwn 300", "type": "standard", "category": "pwn"},
+]
+
+
+def _detail_transport(calls, me=None, challenges_status=200):
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, dict(request.url.params)))
+        if request.url.path.startswith("/api/v1/scoreboard/top/"):
+            return httpx.Response(200, json={"success": True, "data": TOP})
+        if request.url.path == "/api/v1/challenges":
+            return httpx.Response(
+                challenges_status, json={"success": True, "data": CHALLENGES}
+            )
+        if request.url.path == "/api/v1/users/me" and me is not None:
+            return httpx.Response(200, json={"success": True, "data": me})
+        return httpx.Response(401, json={"success": False})
+
+    return httpx.MockTransport(handler)
+
+
+def test_scoreboard_detail_timelines(make_client):
+    calls: list = []
+    client = make_client(_detail_transport(calls, me={"id": 10, "team_id": None}))
+    try:
+        result = run(client.get_scoreboard_detail(count=2, recent=2))
+    finally:
+        run(client.aclose())
+
+    assert ("/api/v1/scoreboard/top/2", {}) in calls
+    assert result["count"] == 2
+    alice, bob = result["standings"]
+    assert (alice["pos"], alice["name"], alice["score"]) == (1, "alice", 650)
+    assert alice["me"] is True
+    assert alice["solve_count"] == 3  # the award is not a solve
+    assert alice["last_solve"] == "2026-11-01T12:00:00+00:00"
+    assert alice["recent_solves"] == [
+        {
+            "challenge_id": 3,
+            "challenge": "Pwn 300",
+            "value": 300,
+            "date": "2026-11-01T12:00:00+00:00",
+        },
+        {
+            "challenge_id": 2,
+            "challenge": "Crypto 200",
+            "value": 200,
+            "date": "2026-11-01T10:00:00+00:00",
+        },
+    ]
+    assert "bracket" not in alice
+    assert bob["bracket"] == "Students"
+    assert "me" not in bob
+
+
+@pytest.mark.parametrize("asked,sent", [(0, 1), (10, 10), (99, 50)])
+def test_scoreboard_detail_count_is_clamped(make_client, asked, sent):
+    calls: list = []
+    client = make_client(_detail_transport(calls))
+    try:
+        run(client.get_scoreboard_detail(count=asked))
+    finally:
+        run(client.aclose())
+
+    assert calls[0][0] == f"/api/v1/scoreboard/top/{sent}"
+
+
+def test_scoreboard_detail_bracket_filter(make_client):
+    calls: list = []
+    client = make_client(_detail_transport(calls))
+    try:
+        run(client.get_scoreboard_detail(count=5, bracket_id=1))
+    finally:
+        run(client.aclose())
+
+    assert calls[0] == ("/api/v1/scoreboard/top/5", {"bracket_id": "1"})
+
+
+def test_scoreboard_detail_lookups_are_best_effort(make_client):
+    # Challenge list and /users/me both fail: names are None, no row is "me".
+    calls: list = []
+    client = make_client(_detail_transport(calls, me=None, challenges_status=500))
+    try:
+        result = run(client.get_scoreboard_detail(recent=1))
+    finally:
+        run(client.aclose())
+
+    alice = result["standings"][0]
+    assert alice["recent_solves"] == [
+        {
+            "challenge_id": 3,
+            "challenge": None,
+            "value": 300,
+            "date": "2026-11-01T12:00:00+00:00",
+        }
+    ]
+    assert not any(row.get("me") for row in result["standings"])
+
+
+def test_scoreboard_detail_recent_zero(make_client):
+    client = make_client(_detail_transport([]))
+    try:
+        result = run(client.get_scoreboard_detail(recent=0))
+    finally:
+        run(client.aclose())
+
+    assert result["standings"][0]["recent_solves"] == []
+    assert result["standings"][0]["solve_count"] == 3
+
+
+def test_scoreboard_detail_team_mode_marks_team(make_client):
+    # User id 11 must not match bob's row (account 11); the team id (10) does.
+    client = make_client(_detail_transport([], me={"id": 11, "team_id": 10}))
+    try:
+        result = run(client.get_scoreboard_detail())
+    finally:
+        run(client.aclose())
+
+    assert [row.get("me", False) for row in result["standings"]] == [True, False]
+
+
+def test_scoreboard_detail_hidden(make_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"success": False})
+
+    client = make_client(httpx.MockTransport(handler))
+    try:
+        with pytest.raises(AuthError, match="may have hidden scores"):
+            run(client.get_scoreboard_detail())
+    finally:
+        run(client.aclose())
+
+
+def test_scoreboard_detail_tool(monkeypatch: pytest.MonkeyPatch):
+    seen: dict = {}
+
+    class StubClient:
+        async def get_scoreboard_detail(self, **kwargs):
+            seen.update(kwargs)
+            return {"count": 0, "standings": []}
+
+    async def stub():
+        return StubClient()
+
+    monkeypatch.setattr("ctfd_mcp.server._get_client", stub)
+    assert run(get_scoreboard_detail(count=5, recent=1, bracket_id=2))["count"] == 0
+    assert seen == {"count": 5, "recent": 1, "bracket_id": 2}

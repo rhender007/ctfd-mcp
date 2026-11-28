@@ -189,6 +189,21 @@ async def get_scoreboard_list(limit: int | None = 10, neighbors: int = 2):
 
 
 @_ctfd_tool(
+    "The top `count` accounts (default 10, max 50) with their solve timelines: "
+    "solve_count, last_solve and the `recent` latest solves (default 3) with "
+    "challenge names, to see what the leaders are solving right now. Your own row "
+    "is marked me=true. Optional bracket_id limits it to one bracket."
+)
+async def get_scoreboard_detail(
+    count: int = 10, recent: int = 3, bracket_id: int | None = None
+):
+    client = await _get_client()
+    return await client.get_scoreboard_detail(
+        count=count, recent=recent, bracket_id=bracket_id
+    )
+
+
+@_ctfd_tool(
     "Get your own score, place and solved challenges with a per-category count. "
     "In team mode, score, place and solves are the team's."
 )

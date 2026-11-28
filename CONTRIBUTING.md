@@ -40,7 +40,7 @@ Tests are grouped by area:
 | `tests/test_challenge_activity.py` | `get_challenge_solves`, `get_user_private_submissions`, `get_challenge_solution` |
 | `tests/test_hints.py` | `get_challenge_hints`, `get_hint` |
 | `tests/test_notifications.py` | `get_notification_list` |
-| `tests/test_scoreboard.py` | scoreboard (your position), `my_progress` |
+| `tests/test_scoreboard.py` | `get_scoreboard_list` (your position), `get_scoreboard_detail`, `my_progress` |
 | `tests/test_containers.py` | ctfd-whale, ctfd-owl and k8s instances |
 | `tests/test_http.py` | error mapping, trimmed error bodies, GET retries |
 | `tests/test_server.py` | MCP tool wrappers, error formatting, the challenge resource |

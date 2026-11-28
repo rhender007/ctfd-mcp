@@ -85,6 +85,7 @@ CTFD_TOKEN = "your_user_token"
 - `start_container(challenge_id)` — unified start; auto-detects dynamic_docker, ctfd-owl or k8s `/api/v1/k8s`.
 - `stop_container(container_id?, challenge_id?)` — unified stop; whale can be stopped with just `container_id`, owl/k8s need `challenge_id`.
 - `get_scoreboard_list(limit?, neighbors?)` — standings (`pos`, `name`, `score`, `account_id`, `account_type`, plus `bracket` and team `members` when present). Returns the top `limit` entries (default 10; `0` or `null` for all), `total` (the full number of ranked accounts) and your own position (see [Your position on the scoreboard](#your-position-on-the-scoreboard)).
+- `get_scoreboard_detail(count?, recent?, bracket_id?)` — the top `count` accounts (default 10, max 50) with their solve timelines: `solve_count`, `last_solve` and the `recent` latest solves (default 3) with challenge names, to see what the leaders are solving right now. Awards are not counted as solves. Your own row is marked `"me": true` (your team's in team mode). `bracket_id` limits it to one bracket.
 - `my_progress()` — your `user` (id, name, score, place), your `team` in team mode, and your solves (`challenge_id`, `name`, `category`, `value`, `date`) with `solve_count` and `solves_by_category`. `solves_scope` says whether the solves are the user's or the team's.
 - `get_notification_list(since_id?, limit?)` — organizer announcements (challenge fixes, flag-format changes, free hints), newest first: `id`, `title`, `content`, `date`. Returns up to `limit` (default 20; `0` or `null` for all), `total`, and `latest_id`: pass it as `since_id` next time to get only new announcements (it stays at `since_id` when nothing is new).
 
@@ -105,6 +106,7 @@ Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd 
 | `get_challenge_solves` | `GET /api/v1/challenges/{challenge_id}/solves` |
 | `post_challenge_attempt` | `POST /api/v1/challenges/attempt` |
 | `get_scoreboard_list` | `GET /api/v1/scoreboard`, plus `GET /api/v1/users/me` to find your row |
+| `get_scoreboard_detail` | `GET /api/v1/scoreboard/top/{count}`, plus `GET /api/v1/challenges` for challenge names and `GET /api/v1/users/me` to mark your row |
 | `get_notification_list` | `GET /api/v1/notifications` (the spec misspells the operation ID as `get_notificantion_list`) |
 | `check_auth` | `GET /api/v1/users/me`, reported as a status |
 | `my_progress` | `GET /api/v1/users/me` and `/users/me/solves`, or `/teams/me` and `/teams/me/solves` in team mode |
