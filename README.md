@@ -30,7 +30,7 @@ pipx install --python python3.13 --editable .
 
 This puts `ctfd-mcp` in `~/.local/bin` (`pipx list` shows it). Your agents start it as a stdio MCP server; you don't run it yourself.
 
-The install is editable: it runs the code in this checkout, so `git pull` and a restart of the agent pick up changes. After a pull that changes dependencies or the version, run `pipx reinstall --python python3.13 ctfd-mcp`. It rebuilds the environment and keeps the editable link. (`pipx install --force` reuses the old environment and can leave outdated dependencies behind.)
+The install is editable: it runs the code in this checkout, so `git pull` and a restart of the agent pick up changes. After a pull that changes dependencies or the version, run `pipx reinstall --python python3.13 ctfd-mcp`. It rebuilds the environment and keeps the editable link. (`pipx install --force` reuses the old environment and can leave outdated dependencies behind.) See [Updating and checking your install](#updating-and-checking-your-install).
 
 If you installed it with `uv tool` before, remove that first: `uv tool uninstall ctfd-mcp`. Both put the `ctfd-mcp` command in `~/.local/bin`, so agent configs keep working after the switch.
 
@@ -156,6 +156,38 @@ args = ["--distribution", "kali-linux", "--user", "kali", "--cd", "/home/kali", 
 ### Check that it works
 
 Ask the agent to run `check_auth`. It should report `status: ok` with your username (and, with a token, when the token expires). If it reports `config_error`, the agent did not get `CTFD_URL`: see [Configure credentials](#configure-credentials).
+
+## Updating and checking your install
+
+The install is editable, so updating is a pull and a restart:
+
+```bash
+cd ~/GitHub/ctfd-mcp                         # your checkout
+git pull
+pipx reinstall --python python3.13 ctfd-mcp  # only after dependency or version changes
+```
+
+Then restart your agents (in Claude Code, reconnect `ctfd` in `/mcp`): a running agent keeps the code it started with.
+
+To check that you have the latest, from the checkout:
+
+```bash
+# 1. Is the checkout at the newest main?  "## main...origin/main" means yes; "[behind N]" means git pull.
+git fetch -q && git status -sb | head -1
+
+# 2. Does the installed version match the code?  If not: pipx reinstall --python python3.13 ctfd-mcp
+pipx list --short | grep ctfd
+grep '^version' pyproject.toml
+
+# 3. Is it editable, running from this checkout?  Should print the checkout's path.
+pipx runpip ctfd-mcp show ctfd-mcp | grep -i 'editable project location'
+
+# 4. Does it load?  Should match the number of tools under "Exposed tools".
+"$(pipx environment --value PIPX_LOCAL_VENVS)/ctfd-mcp/bin/python" -c \
+  "import asyncio; from ctfd_mcp.server import mcp; print(len(asyncio.run(mcp.list_tools())), 'tools')"
+```
+
+These ask pipx for its own paths, which differ between pipx versions (`~/.local/pipx` or `~/.local/share/pipx`).
 
 ## Exposed tools
 
