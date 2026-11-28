@@ -13,6 +13,7 @@ and is sanitized for Windows and POSIX, so writes stay inside the event folder.
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import difflib
 import hashlib
@@ -487,6 +488,37 @@ class DownloadMixin:
             )
         return int(matches[0]["id"])
 
+    def _downloads_lock(self) -> asyncio.Lock:
+        """One download at a time per server, even when tools are called in parallel."""
+        lock = self.__dict__.get("_download_lock")
+        if lock is None:
+            lock = self.__dict__["_download_lock"] = asyncio.Lock()
+        return lock
+
+    async def _event_workspace(self) -> tuple[EventInfo, Path]:
+        """The event and its folder: <CTFD_DOWNLOAD_DIR or $HOME/GitHub>/<Event>."""
+        event = await self.get_event_info()
+        root = Path(self.config.download_dir or Path.home() / "GitHub").expanduser()
+        return event, root / safe_component(
+            event.name, safe_component(event.id, "ctfd")
+        )
+
+    async def _catalog_snapshot(self) -> dict[str, Any] | None:
+        """The live challenge list as {id: {name, category, locked}}, best effort."""
+        try:
+            challenges = await self.get_challenge_list()
+        except CTFdClientError:
+            return None
+        return {
+            str(c["id"]): {
+                "name": c.get("name"),
+                "category": c.get("category"),
+                "locked": bool(c.get("locked")),
+            }
+            for c in challenges
+            if c.get("id") is not None
+        }
+
     async def download_challenge(
         self,
         challenge_id: int | None = None,
@@ -504,16 +536,22 @@ class DownloadMixin:
         instance gets it started after the attachments are downloaded, and its
         connection details go into problem.md. A running instance for this
         challenge is reused; one for another challenge is never stopped. Instance
-        problems are reported, never fatal to the download.
+        problems are reported, never fatal to the download. Downloads run one at
+        a time.
         """
+        async with self._downloads_lock():
+            return await self._download_one(challenge_id, name, start_instance)
+
+    async def _download_one(
+        self, challenge_id: int | None, name: str | None, start_instance: bool
+    ) -> dict[str, Any]:
+        """download_challenge's work. Callers hold _downloads_lock()."""
         cid = await self._resolve_challenge_id(challenge_id, name)
         details = await self.get_challenge(cid)
-        event = await self.get_event_info()
+        event, event_dir = await self._event_workspace()
         now = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
         downloaded_at = now.isoformat().replace("+00:00", "Z")
 
-        root = Path(self.config.download_dir or Path.home() / "GitHub").expanduser()
-        event_dir = root / safe_component(event.name, safe_component(event.id, "ctfd"))
         state_path = event_dir / STATE_FILE
         state = _load_state(state_path, event)
 
@@ -574,6 +612,11 @@ class DownloadMixin:
                 "problem.md exists and was not written by ctfd-mcp; wrote problem.ctfd.md instead."
             )
 
+        # Re-read before writing: another agent's server may have saved meanwhile.
+        state = _load_state(state_path, event)
+        catalog = await self._catalog_snapshot()
+        if catalog is not None:
+            state["catalog"] = catalog
         state["challenges"][str(cid)] = {
             "name": chal_name,
             "category": category,

@@ -1,5 +1,6 @@
 """download_challenge: rangesio-style workspace with problem.md, files/ and an index."""
 
+import asyncio
 import json
 
 import httpx
@@ -510,3 +511,35 @@ def test_event_name_is_read_after_logging_in(make_client):
 
     assert event.name == "Private CTF 2026"
     assert calls.index(("POST", "/login")) < calls.index(("GET", "/"))
+
+
+# --- concurrent downloads (agents often call tools in parallel) ---------------
+
+
+def test_parallel_downloads_keep_every_index_entry(make_client, tmp_path):
+    second = {**WARMUP, "id": 9, "name": "Second", "category": "Misc", "files": []}
+    fake = FakeCTFd(challenges=[WARMUP, second])
+
+    async def yielding(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0)  # let the other download interleave
+        return fake(request)
+
+    cfg = Config(base_url=BASE, token="test-token", download_dir=tmp_path)
+    client = make_client(httpx.MockTransport(yielding), config=cfg)
+
+    async def both():
+        return await asyncio.gather(
+            client.download_challenge(challenge_id=1, start_instance=False),
+            client.download_challenge(challenge_id=9, start_instance=False),
+        )
+
+    try:
+        run(both())
+    finally:
+        run(client.aclose())
+
+    event_dir = tmp_path / "MCP Test CTF"
+    state = json.loads((event_dir / ".ctfd-mcp-download.json").read_text())
+    assert set(state["challenges"]) == {"1", "9"}
+    readme = (event_dir / "README.md").read_text()
+    assert "[Warm Up]" in readme and "[Second]" in readme
