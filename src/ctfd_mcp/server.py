@@ -165,6 +165,20 @@ async def get_challenge_solution(challenge_id: int):
 
 
 @_ctfd_tool(
+    "Refresh the Hints section of a downloaded challenge's problem.md (by "
+    "challenge_id or exact name) with the hints you can see now, e.g. after "
+    "unlocking one in the CTFd UI. Only that section changes: notes, attachments "
+    "and instance details are kept. Returns the unlocked and locked hints and whether "
+    "problem.md changed. Never unlocks hints, re-downloads files or touches instances."
+)
+async def fetch_challenge_hints(
+    challenge_id: int | None = None, name: str | None = None
+):
+    client = await _get_client()
+    return await client.fetch_challenge_hints(challenge_id=challenge_id, name=name)
+
+
+@_ctfd_tool(
     "Get the hints you have already unlocked for a challenge, with their content, "
     "plus the locked ones (id, title, cost). Never unlocks anything: unlocking can "
     "cost points, so the user does it in the CTFd UI." + READ_ONLY

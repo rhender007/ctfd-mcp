@@ -171,6 +171,7 @@ def test_tool_descriptions_say_whether_they_change_anything():
         "post_challenge_attempt",
         "download_challenge",
         "fetch_new_challenges",
+        "fetch_challenge_hints",
         "start_container",
         "extend_container",
         "stop_container",

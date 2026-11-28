@@ -750,3 +750,130 @@ def test_notes_are_kept_when_downloading_again(make_downloader, tmp_path):
     assert f"<!-- ctfd-notes:start -->\n{notes}\n<!-- ctfd-notes:end -->" in md
     assert "| Solves | 99 |" in md  # the rest was regenerated
     assert md.count("## Notes") == 1
+
+
+# --- fetch_challenge_hints -------------------------------------------------------
+
+
+def _unlock_paid(fake):
+    fake.challenges[1] = {
+        **WARMUP,
+        "hints": [
+            {"id": 1, "title": "Free", "cost": 0, "content": "Look closer"},
+            {"id": 2, "title": "Paid", "cost": 25, "content": "It is in the cookie"},
+        ],
+    }
+
+
+def test_fetch_hints_updates_only_the_hints_section(make_downloader, tmp_path):
+    fake = FakeCTFd()
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)
+    path = tmp_path / "MCP Test CTF" / "Web" / "Warm Up" / "problem.md"
+    path.write_text(
+        path.read_text().replace(
+            "<!-- ctfd-notes:start -->\n\n", "<!-- ctfd-notes:start -->\nmy notes\n"
+        )
+    )
+    before = path.read_text()
+
+    _unlock_paid(fake)  # the user unlocked the paid hint in the CTFd UI
+    client = make_downloader(fake)
+    try:
+        result = run(client.fetch_challenge_hints(name="warm up"))
+        again = run(client.fetch_challenge_hints(challenge_id=1))
+    finally:
+        run(client.aclose())
+
+    after = path.read_text()
+    assert result["updated"] is True and again["updated"] is False
+    assert [h["title"] for h in result["unlocked"]] == ["Free", "Paid"]
+    assert result["locked"] == []
+    assert "- **Paid** (costs 25 points): It is in the cookie" in after
+    assert "locked, costs 25 points" not in after
+    assert "<!-- ctfd-notes:start -->\nmy notes\n" in after
+
+    # Only the hints changed: the rest of the file is byte-for-byte the same.
+    def outside_hints(s):
+        start, end = (
+            s.index("<!-- ctfd-hints:start -->"),
+            s.index("<!-- ctfd-hints:end -->"),
+        )
+        return s[:start] + s[end:]
+
+    assert outside_hints(before) == outside_hints(after)
+    assert not [c for c in fake.calls if c[0] != "GET"]  # nothing unlocked or started
+    assert not [c for c in fake.calls if c[1].startswith("/files/")][
+        1:
+    ]  # no re-download
+
+
+def test_fetch_hints_needs_a_downloaded_challenge(make_downloader):
+    client = make_downloader(FakeCTFd())
+    try:
+        with pytest.raises(CTFdClientError, match="not downloaded yet"):
+            run(client.fetch_challenge_hints(challenge_id=1))
+    finally:
+        run(client.aclose())
+
+
+def test_fetch_hints_on_a_problem_md_without_hint_markers(make_downloader, tmp_path):
+    fake = FakeCTFd()
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)
+    path = tmp_path / "MCP Test CTF" / "Web" / "Warm Up" / "problem.md"
+    legacy = (
+        path.read_text()
+        .replace("<!-- ctfd-hints:start -->\n", "")
+        .replace("<!-- ctfd-hints:end -->\n", "")
+    )
+    path.write_text(legacy)  # as written before the markers existed
+
+    _unlock_paid(fake)
+    client = make_downloader(fake)
+    try:
+        run(client.fetch_challenge_hints(challenge_id=1))
+    finally:
+        run(client.aclose())
+
+    md = path.read_text()
+    assert md.count("### Hints") == 1
+    assert "It is in the cookie" in md
+    assert md.index("<!-- ctfd-hints:end -->") < md.index("<!-- ctfd-challenge:end -->")
+
+
+def test_fetch_hints_adds_a_section_when_there_was_none(make_downloader, tmp_path):
+    fake = FakeCTFd(challenges=[{**WARMUP, "hints": []}])
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)
+    path = tmp_path / "MCP Test CTF" / "Web" / "Warm Up" / "problem.md"
+    assert "### Hints" not in path.read_text()
+
+    _unlock_paid(fake)  # hints were added to the challenge later
+    client = make_downloader(fake)
+    try:
+        result = run(client.fetch_challenge_hints(challenge_id=1))
+    finally:
+        run(client.aclose())
+
+    md = path.read_text()
+    assert result["updated"] is True
+    assert md.index("### Hints") < md.index("<!-- ctfd-challenge:end -->")
+
+
+def test_fetch_hints_gives_the_same_file_as_a_fresh_download(make_downloader, tmp_path):
+    fake = FakeCTFd()
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)
+    _unlock_paid(fake)
+    client = make_downloader(fake)
+    try:
+        run(client.fetch_challenge_hints(challenge_id=1))
+    finally:
+        run(client.aclose())
+    path = tmp_path / "MCP Test CTF" / "Web" / "Warm Up" / "problem.md"
+    refreshed = path.read_text()
+
+    _download(make_downloader(fake), challenge_id=1, start_instance=False)  # regenerate
+    fresh = path.read_text()
+
+    def without_timestamp(s):
+        return [line for line in s.splitlines() if not line.startswith("downloaded_at")]
+
+    assert without_timestamp(refreshed) == without_timestamp(fresh)

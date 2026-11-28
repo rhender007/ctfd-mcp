@@ -33,6 +33,8 @@ GENERATOR = "ctfd-mcp"
 STATE_FILE = ".ctfd-mcp-download.json"
 PROMPT_START = "<!-- ctfd-challenge:start -->"
 PROMPT_END = "<!-- ctfd-challenge:end -->"
+HINTS_START = "<!-- ctfd-hints:start -->"
+HINTS_END = "<!-- ctfd-hints:end -->"
 NOTES_START = "<!-- ctfd-notes:start -->"
 NOTES_END = "<!-- ctfd-notes:end -->"
 INSTANCE_TYPES = ("dynamic_docker", "dynamic_check_docker", "k8s", "kube")
@@ -292,21 +294,7 @@ def render_problem_md(
                 )
         lines.append("")
 
-    hints = details.get("hints") or []
-    if hints:
-        lines += ["### Hints", ""]
-        for h in hints:
-            title = h.get("title") or f"Hint {h.get('id')}"
-            cost = h.get("cost") or 0
-            price = "free" if not cost else f"costs {cost} points"
-            if h.get("unlocked"):
-                lines.append(f"- **{title}** ({price}): {h.get('content')}")
-            else:
-                lines.append(
-                    f"- **{title}**: locked, {price}. Unlock it in the CTFd UI, then download "
-                    "the challenge again to add it here."
-                )
-        lines.append("")
+    lines += hints_block(details.get("hints") or [])
 
     lines += [PROMPT_END, "", "### Submission", ""]
     lines += [
@@ -317,6 +305,48 @@ def render_problem_md(
     ]
     lines += _notes_section(notes)
     return front + "\n" + "\n".join(lines).rstrip() + "\n"
+
+
+def hints_block(hints: list[dict[str, Any]]) -> list[str]:
+    """The Hints section, between markers so fetch_challenge_hints can replace it."""
+    if not hints:
+        return []
+    lines = [HINTS_START, "### Hints", ""]
+    for h in hints:
+        title = h.get("title") or f"Hint {h.get('id')}"
+        cost = h.get("cost") or 0
+        price = "free" if not cost else f"costs {cost} points"
+        if h.get("unlocked"):
+            lines.append(f"- **{title}** ({price}): {h.get('content')}")
+        else:
+            lines.append(
+                f"- **{title}**: locked, {price}. Unlock it in the CTFd UI, then run "
+                "`fetch_challenge_hints` to add it here."
+            )
+    return lines + ["", HINTS_END, ""]
+
+
+def replace_hints(text: str, hints: list[dict[str, Any]]) -> str:
+    """
+    problem.md with its Hints section replaced (or added before the end of the
+    challenge block). Handles files written before the hint markers existed.
+    """
+    # Same layout as render_problem_md: a blank line between the block and what follows.
+    lines = hints_block(hints)
+    block = "\n".join(lines) + "\n" if lines else ""
+    prompt_end = text.find(PROMPT_END)
+    if prompt_end == -1:
+        raise CTFdClientError(
+            "problem.md has no challenge block to update; download it again."
+        )
+    start, end = text.find(HINTS_START), text.find(HINTS_END)
+    if start != -1 and end > start:
+        tail = text[end + len(HINTS_END) :].lstrip("\n")
+        return text[:start] + block + tail
+    legacy = text.find("### Hints")
+    if legacy != -1 and legacy < prompt_end:
+        return text[:legacy] + block + text[prompt_end:]
+    return text[:prompt_end] + block + text[prompt_end:]
 
 
 def _notes_section(notes: str) -> list[str]:
@@ -622,6 +652,53 @@ class DownloadMixin:
                 "downloaded": results,
                 "already_downloaded": listing["downloaded"],
                 "locked": listing["locked"],
+            }
+
+    async def fetch_challenge_hints(
+        self, challenge_id: int | None = None, name: str | None = None
+    ) -> dict[str, Any]:
+        """
+        Refresh the Hints section of a downloaded challenge's problem.md with the
+        hints CTFd shows you now (content for the ones you unlocked in the CTFd
+        UI). Only that section changes: notes, attachments and instance details
+        are kept. Never unlocks hints, re-downloads files or touches instances.
+        """
+        async with self._serial_lock():
+            cid = await self._resolve_challenge_id(challenge_id, name)
+            details = await self.get_challenge(cid)
+            _, event_dir, state = await self.local_download_status()
+            local = state["challenges"].get(str(cid))
+            if not local:
+                raise CTFdClientError(
+                    f"Challenge {cid} is not downloaded yet: run download_challenge first."
+                )
+            path = event_dir / (local.get("problem") or f"{local['folder']}/problem.md")
+            _ensure_inside(path, event_dir)
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError as exc:
+                raise CTFdClientError(
+                    f"{path} is missing: run download_challenge again."
+                ) from exc
+            hints = details.get("hints") or []
+            updated_text = replace_hints(text, hints)
+            if updated_text != text:
+                path.write_text(updated_text, encoding="utf-8")
+            return {
+                "challenge_id": cid,
+                "name": details.get("name"),
+                "problem_md": str(path),
+                "updated": updated_text != text,
+                "unlocked": [
+                    {k: h.get(k) for k in ("id", "title", "cost", "content")}
+                    for h in hints
+                    if h.get("unlocked")
+                ],
+                "locked": [
+                    {k: h.get(k) for k in ("id", "title", "cost")}
+                    for h in hints
+                    if not h.get("unlocked")
+                ],
             }
 
     async def download_challenge(
