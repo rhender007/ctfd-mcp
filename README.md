@@ -12,9 +12,19 @@ MCP server that lets a regular CTFd user list challenges, read details, start/st
 
 You need Python 3.13 and [pipx](https://pipx.pypa.io/). The `ctfd-mcp` package on PyPI is the upstream 0.1.x release, without the tools added in 0.2.0, so install from this checkout, as an editable pipx install:
 
+The quickest way, which also adds it to every coding agent on the machine:
+
 ```bash
 git clone https://github.com/rhender007/ctfd-mcp.git
 cd ctfd-mcp
+bash scripts/install.sh
+```
+
+`scripts/install.sh` removes an old `uv tool` install, does a clean editable pipx install, checks that the server loads, and adds a `ctfd` server to each agent it finds (Claude Code, Codex, Gemini CLI, Cursor) without you listing them. It backs up every config file it changes (`<file>.bak-<timestamp>`), keeps the other servers in them, and never writes your credentials into them. Re-run it any time; set `PYTHON=` to use another Python 3.13+. The sections below show what it does by hand.
+
+To install without touching any agent:
+
+```bash
 pipx install --python python3.13 --editable .
 ```
 
@@ -57,7 +67,7 @@ To switch events, change `CTFD_URL` and the credentials, then restart the agent 
 
 ## Add it to your agents
 
-Every agent starts `~/.local/bin/ctfd-mcp` over stdio. The examples use the `/home/kali` home directory; use your own. Restart the agent after changing its config.
+`scripts/install.sh` does this for every agent it finds; the entries below are what it writes. Every agent starts `~/.local/bin/ctfd-mcp` over stdio. The examples use the `/home/kali` home directory; use your own. Restart the agent after changing its config.
 
 ### Claude Code
 
