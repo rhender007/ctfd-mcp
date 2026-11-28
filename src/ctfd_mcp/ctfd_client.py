@@ -374,6 +374,48 @@ class CTFdClient(ContainerMixin):
             ]
         return result
 
+    async def get_challenge_solves(
+        self, challenge_id: int, limit: int | None = 10
+    ) -> dict[str, Any]:
+        """
+        Who solved a challenge and when (GET /api/v1/challenges/{id}/solves).
+
+        Returns the solve count, the first blood, and the most recent solves
+        (newest first, up to `limit`; None or 0 for all). CTFd hides this when
+        organizers hide scores or accounts, and honors the scoreboard freeze.
+        """
+        try:
+            payload = await self._request(
+                "GET", f"/api/v1/challenges/{challenge_id}/solves"
+            )
+        except ForbiddenError:
+            raise
+        except AuthError as exc:
+            raise AuthError(
+                "Solves are not visible. The organizers may have hidden scores or "
+                f"accounts, or the credentials were rejected ({exc})"
+            ) from exc
+        solves = [
+            {
+                "account_id": s.get("account_id"),
+                "name": s.get("name"),
+                "date": s.get("date"),
+            }
+            for s in payload.get("data") or []
+            if isinstance(s, dict)
+        ]
+        solves.sort(key=lambda s: s.get("date") or "")
+        newest_first = list(reversed(solves))
+        shown = (
+            newest_first[:limit] if limit is not None and limit > 0 else newest_first
+        )
+        return {
+            "challenge_id": challenge_id,
+            "solve_count": len(solves),
+            "first_blood": solves[0] if solves else None,
+            "recent_solves": shown,
+        }
+
     async def get_hint(self, hint_id: int) -> dict[str, Any]:
         """
         Get one hint (GET /api/v1/hints/{hint_id}); `content` only if unlocked.

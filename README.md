@@ -80,6 +80,7 @@ CTFD_TOKEN = "your_user_token"
 - `get_challenge(challenge_id)` — description (HTML + `description_text`), metadata, attachment URLs, solved status, `solves`, `attempts` / `max_attempts` / `attempts_remaining` (`null` when attempts are unlimited) and `hints` (`id`, `title`, `cost`, `unlocked`, plus `content` for unlocked hints). Hints are never unlocked by this server, since unlocking can cost points: unlock them in the CTFd UI, then read them with `get_challenge_hints` or `get_hint`.
 - `get_challenge_hints(challenge_id)` — the hints you have already unlocked for a challenge, with `content`, plus the `locked` ones (`id`, `title`, `cost`) so you can decide what to unlock in the CTFd UI.
 - `get_hint(hint_id)` — one hint: `title`, `cost`, `challenge_id`, `unlocked`, and `content` when unlocked. A hint that requires other hints first returns `unlocked: false` with CTFd's `message`.
+- `get_challenge_solves(challenge_id, limit?)` — who solved a challenge and when: `solve_count`, `first_blood` and `recent_solves` (newest first, up to `limit`, default 10; `0` or `null` for all), each with `account_id`, `name` and `date`. Useful to spot challenges others find solvable, or ones that were just fixed. Unavailable when the organizers hide scores or accounts; it honors the scoreboard freeze.
 - `post_challenge_attempt(challenge_id, flag)` — attempt a flag; returns CTFd's `status` and `message` (see [Flag submission results](#flag-submission-results)).
 - `start_container(challenge_id)` — unified start; auto-detects dynamic_docker, ctfd-owl or k8s `/api/v1/k8s`.
 - `stop_container(container_id?, challenge_id?)` — unified stop; whale can be stopped with just `container_id`, owl/k8s need `challenge_id`.
@@ -101,6 +102,7 @@ Tools that wrap one CTFd endpoint are named after its operation ID in the [CTFd 
 | `get_challenge` | `GET /api/v1/challenges/{challenge_id}` |
 | `get_challenge_hints` | Named after `GET /api/v1/challenges/{challenge_id}/hints`. That endpoint is admin-only, so the hints are read from `GET /api/v1/challenges/{challenge_id}` |
 | `get_hint` | `GET /api/v1/hints/{hint_id}` |
+| `get_challenge_solves` | `GET /api/v1/challenges/{challenge_id}/solves` |
 | `post_challenge_attempt` | `POST /api/v1/challenges/attempt` |
 | `get_scoreboard_list` | `GET /api/v1/scoreboard`, plus `GET /api/v1/users/me` to find your row |
 | `get_notification_list` | `GET /api/v1/notifications` (the spec misspells the operation ID as `get_notificantion_list`) |

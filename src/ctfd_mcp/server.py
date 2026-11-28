@@ -122,6 +122,17 @@ async def get_challenge(challenge_id: int):
 
 
 @_ctfd_tool(
+    "Who solved a challenge and when: solve_count, first_blood and recent_solves "
+    "(newest first, up to `limit`, default 10; 0 or null for all). Useful to spot "
+    "challenges others find solvable, or ones that were just fixed. Unavailable "
+    "when the organizers hide scores or accounts."
+)
+async def get_challenge_solves(challenge_id: int, limit: int | None = 10):
+    client = await _get_client()
+    return await client.get_challenge_solves(challenge_id, limit=limit)
+
+
+@_ctfd_tool(
     "Get the hints you have already unlocked for a challenge, with their content, "
     "plus the locked ones (id, title, cost). Never unlocks anything: unlocking can "
     "cost points, so the user does it in the CTFd UI."
