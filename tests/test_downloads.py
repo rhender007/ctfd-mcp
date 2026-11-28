@@ -471,3 +471,42 @@ def test_download_of_a_standard_challenge_touches_no_instance(make_downloader):
 
     assert "instance" not in result
     assert not [c for c in fake.calls if "container" in c[1]]
+
+
+def test_default_workspace_is_home_github_event_name(
+    make_client, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cfg = Config(base_url=BASE, token="test-token")  # no download_dir
+    client = make_client(httpx.MockTransport(FakeCTFd()), config=cfg)
+    result = _download(client, challenge_id=1)
+
+    assert result["folder"] == str(
+        tmp_path / "GitHub" / "MCP Test CTF" / "Web" / "Warm Up"
+    )
+
+
+def test_event_name_is_read_after_logging_in(make_client):
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path == "/login" and request.method == "GET":
+            return httpx.Response(200, text='<input name="nonce" value="n1">')
+        if request.url.path == "/login":
+            return httpx.Response(302, headers={"Location": "/challenges"})
+        if request.url.path == "/challenges":
+            return httpx.Response(200, text='<input name="nonce" value="n2">')
+        if request.url.path == "/":
+            return httpx.Response(200, text="<title>Private CTF 2026</title>")
+        return httpx.Response(404, json={"success": False})
+
+    cfg = Config(base_url=BASE, username="alice", password="hunter2")
+    client = make_client(httpx.MockTransport(handler), config=cfg)
+    try:
+        event = run(client.get_event_info())
+    finally:
+        run(client.aclose())
+
+    assert event.name == "Private CTF 2026"
+    assert calls.index(("POST", "/login")) < calls.index(("GET", "/"))

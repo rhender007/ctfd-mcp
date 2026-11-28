@@ -33,7 +33,7 @@ The install is editable: it runs the code in this checkout, so `git pull` and a 
 | `CTFD_SESSION` | The `session` cookie from a browser login, if the event disables tokens |
 | `CTFD_USERNAME` / `CTFD_PASSWORD` | Log in with a username and password instead |
 | `CTFD_CSRF_TOKEN` | Only if the event's ctfd-owl setup requires one |
-| `CTFD_DOWNLOAD_DIR` | Where `download_challenge` writes (default `~/ctfd-downloads`) |
+| `CTFD_DOWNLOAD_DIR` | Where `download_challenge` writes; each event gets a folder in it (default `$HOME/GitHub`) |
 | `CTFD_EVENT_NAME` / `CTFD_EVENT_ID` | Override the event name and ID used for downloads |
 | `CTFD_MAX_DOWNLOAD_MB` | Skip attachments larger than this (default 500) |
 | `CTFD_USER_AGENT`, `CTFD_TIMEOUT`, `CTFD_CONNECT_TIMEOUT`, `CTFD_READ_TIMEOUT` | HTTP tuning (see [Testing](#testing) for the timeout defaults) |
@@ -187,11 +187,11 @@ To see what is left to solve, combine `my_progress()` with `get_challenge_list(o
 - Folder names keep their case and spaces; characters Windows does not allow become `_`. Paths always come from CTFd data, never from the caller, so nothing is written outside the event folder.
 - Attachments on other hosts (S3, a CDN) are downloaded without CTFd credentials.
 
-CTFd has no event ID and keeps its name in an admin-only setting, so the event name is read from the site's page title and the ID is derived from `CTFD_URL` (`ctf.example.com`). Settings:
+CTFd has no event ID and keeps its name in an admin-only setting, so the event name is read from the site's page title, after logging in, and the ID is derived from `CTFD_URL` (`ctf.example.com`). Settings:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CTFD_DOWNLOAD_DIR` | `~/ctfd-downloads` | Workspace root; each event gets a folder in it |
+| `CTFD_DOWNLOAD_DIR` | `$HOME/GitHub` | Workspace root; each event gets a folder in it, so challenges land in `$HOME/GitHub/<Event>/...` |
 | `CTFD_EVENT_NAME` | page title | Event name (and folder name) |
 | `CTFD_EVENT_ID` | from `CTFD_URL` | Event ID, for example a CTFtime ID |
 | `CTFD_MAX_DOWNLOAD_MB` | `500` | Larger attachments are skipped and reported |

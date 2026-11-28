@@ -111,7 +111,7 @@ def load_config() -> Config:
         user_agent=user_agent,
         download_dir=Path(download_dir.strip()).expanduser()
         if download_dir and download_dir.strip()
-        else Path.home() / "ctfd-downloads",
+        else Path.home() / "GitHub",
         event_name=(os.getenv("CTFD_EVENT_NAME") or "").strip() or None,
         event_id=(os.getenv("CTFD_EVENT_ID") or "").strip() or None,
         max_download_mb=max_mb,

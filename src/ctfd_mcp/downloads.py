@@ -2,7 +2,7 @@
 Download a challenge into a local workspace, in the same shape as the
 rangesio downloader:
 
-    <CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/problem.md
+    <CTFD_DOWNLOAD_DIR>/<Event>/<Category>/<Challenge>/problem.md   ($HOME/GitHub by default)
                                                      /files/<attachments>
     <CTFD_DOWNLOAD_DIR>/<Event>/README.md            (index of downloaded challenges)
     <CTFD_DOWNLOAD_DIR>/<Event>/.ctfd-mcp-download.json
@@ -444,9 +444,11 @@ class DownloadMixin:
             name = self.config.event_name
             if not name:
                 try:
+                    # Logged in first, so the title is the one players see.
+                    await self._ensure_login()
                     page = await self._client.get("/", headers={"Accept": "text/html"})
                     name = html_title(page.text)
-                except httpx.HTTPError:
+                except (httpx.HTTPError, CTFdClientError):
                     name = None
             self._event_info = EventInfo(
                 name=name or event_id_from_url(self.config.base_url),
@@ -510,9 +512,7 @@ class DownloadMixin:
         now = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
         downloaded_at = now.isoformat().replace("+00:00", "Z")
 
-        root = Path(
-            self.config.download_dir or Path.home() / "ctfd-downloads"
-        ).expanduser()
+        root = Path(self.config.download_dir or Path.home() / "GitHub").expanduser()
         event_dir = root / safe_component(event.name, safe_component(event.id, "ctfd"))
         state_path = event_dir / STATE_FILE
         state = _load_state(state_path, event)

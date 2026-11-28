@@ -162,7 +162,7 @@ def test_download_settings_defaults_and_overrides(monkeypatch, tmp_path):
     monkeypatch.setenv("CTFD_TOKEN", "t")
 
     cfg = load_config()
-    assert cfg.download_dir == Path.home() / "ctfd-downloads"
+    assert cfg.download_dir == Path.home() / "GitHub"
     assert cfg.event_name is None and cfg.event_id is None
     assert cfg.max_download_mb == 500.0
 
