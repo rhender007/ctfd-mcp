@@ -98,6 +98,7 @@ def test_token_auth_headers_and_no_csrf(make_client):
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append((request.method, request.url.path))
         assert request.headers.get("Authorization") == "Token test-token"
+        assert request.headers.get("Content-Type") == "application/json"
         assert request.headers.get("CSRF-Token") is None
 
         if request.url.path == "/api/v1/challenges/123":

@@ -648,8 +648,12 @@ class CTFdClient:
         ):
             await self._ensure_csrf_token()
 
-        # Attach CSRF token to all requests when available (some CTFd deployments require it even for API).
         headers = kwargs.setdefault("headers", {})
+        if self.config.token and path.startswith("/api/v1/"):
+            # CTFd uses the JSON content type to recognize token auth even on GET.
+            headers.setdefault("Content-Type", "application/json")
+
+        # Attach CSRF token to all requests when available (some CTFd deployments require it even for API).
         if self._csrf_token and "CSRF-Token" not in headers:
             headers["CSRF-Token"] = self._csrf_token
         if self._csrf_token and "Referer" not in headers:
