@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from .errors import AuthError, CTFdClientError, NotFoundError, RateLimitError
+from .responses import _raise_for_status, _redirected_to_login
 
 
 class ContainerMixin:
@@ -146,21 +147,20 @@ class ContainerMixin:
         }
 
     def _raise_for_k8s_response(self, response: httpx.Response, action: str) -> None:
-        if response.status_code in (401, 403):
+        """Shared error mapping, with k8s context added to the message."""
+        try:
+            _raise_for_status(response)
+        except NotFoundError as exc:
+            raise NotFoundError("K8s API not found on this CTFd instance.") from exc
+        except AuthError as exc:
             raise AuthError(
-                "Unauthorized for k8s API. Check session cookie and CSRF token."
-            )
-        if response.status_code == 404:
-            raise NotFoundError("K8s API not found on this CTFd instance.")
-        if response.status_code == 429:
-            raise RateLimitError(
-                "Rate limit reached on k8s API. Retry later.",
-                retry_after=response.headers.get("Retry-After"),
-            )
-        if response.status_code >= 400:
-            raise CTFdClientError(
-                f"k8s {action} failed with status {response.status_code}: {response.text}"
-            )
+                f"Unauthorized for k8s API ({action}): {exc} The k8s API needs a "
+                "session cookie and CSRF token."
+            ) from exc
+        except RateLimitError:
+            raise
+        except CTFdClientError as exc:
+            raise CTFdClientError(f"k8s {action} failed: {exc}") from exc
 
     async def _k8s_request(
         self,
@@ -185,15 +185,15 @@ class ContainerMixin:
         # Ensure Referer/Origin headers include /challenges to match browser flows.
         request_headers.setdefault("Referer", f"{self.config.base_url}/challenges")
         request_headers.setdefault("Origin", self.config.base_url)
-        response = await self._client.request(
-            method,
+        response = await self._send(
+            method.upper(),
             path,
             params=params,
             files=files_with_nonce,
             headers=request_headers,
             follow_redirects=False,
         )
-        if response.status_code in (401, 403):
+        if response.status_code in (401, 403) or _redirected_to_login(response):
             if _retried:
                 self._raise_for_k8s_response(response, action=action)
             # refresh CSRF token and retry once (also re-login if credentials exist)
@@ -212,8 +212,9 @@ class ContainerMixin:
                 action=action,
                 _retried=True,
             )
-        # k8s create/delete endpoints respond with 302 back to /challenges; treat as success.
-        if 300 <= response.status_code < 400:
+        # k8s create/delete endpoints respond with 302 back to /challenges; treat as
+        # success. A redirect to /login is an expired session and raises below.
+        if 300 <= response.status_code < 400 and not _redirected_to_login(response):
             return response
         self._raise_for_k8s_response(response, action=action)
         return response

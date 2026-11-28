@@ -502,6 +502,87 @@ def test_k8s_container_flow(make_client):
         assert headers.get("referer") == "https://ctfd.example.com/challenges"
 
 
+def _k8s_handler(k8s_responses: dict[str, list], calls: list):
+    """k8s challenge 1; responses for /api/v1/k8s/<action> are served in order."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path == "/api/v1/challenges/1":
+            return httpx.Response(
+                200, json={"success": True, "data": {"id": 1, "type": "k8s"}}
+            )
+        action = request.url.path.rsplit("/", 1)[-1]
+        if request.url.path.startswith("/api/v1/k8s/") and k8s_responses.get(action):
+            return k8s_responses[action].pop(0)
+        return httpx.Response(200, text="<html></html>")
+
+    return httpx.MockTransport(handler)
+
+
+K8S_RUNNING = httpx.Response(
+    200,
+    json={"ConnectionHost": "k8s", "ConnectionPort": 31337, "InstanceRunning": True},
+)
+
+
+def test_k8s_expired_session_is_an_auth_error_not_success(make_client):
+    calls: list = []
+    to_login = httpx.Response(302, headers={"Location": "/login?next=/challenges"})
+    transport = _k8s_handler({"create": [to_login, to_login]}, calls)
+    cfg = Config(base_url="https://ctfd.example.com", session_cookie="stale")
+    client = make_client(transport, config=cfg)
+    try:
+        with pytest.raises(AuthError, match=r"k8s API \(start\).*login page"):
+            run(client.start_container(1))
+    finally:
+        run(client.aclose())
+
+    # Retried once after refreshing CSRF, then gave up; never reached /k8s/get.
+    assert calls.count(("POST", "/api/v1/k8s/create")) == 2
+    assert ("GET", "/api/v1/k8s/get") not in calls
+
+
+def test_k8s_server_error_is_trimmed(make_client):
+    calls: list = []
+    page = "<html>" + "<p>upstream exploded</p>" * 300 + "</html>"
+    error = httpx.Response(500, text=page, headers={"Content-Type": "text/html"})
+    transport = _k8s_handler({"get": [error]}, calls)
+    client = make_client(transport)
+    client._csrf_token = "csrf"
+    try:
+        with pytest.raises(
+            CTFdClientError, match="k8s get failed: CTFd error 500"
+        ) as exc:
+            run(client._get_k8s_container(1))
+    finally:
+        run(client.aclose())
+
+    assert len(str(exc.value)) < 600
+
+
+def test_k8s_get_is_retried_but_create_is_not(make_client):
+    calls: list = []
+    transport = _k8s_handler(
+        {
+            "get": [httpx.Response(503), K8S_RUNNING],
+            "create": [httpx.Response(503)],
+        },
+        calls,
+    )
+    client = make_client(transport)
+    client._csrf_token = "csrf"
+    try:
+        status = run(client._get_k8s_container(1))
+        assert status["connection_info"] == "k8s:31337"
+        with pytest.raises(CTFdClientError, match="k8s start failed: CTFd error 503"):
+            run(client.start_k8s_container(1))
+    finally:
+        run(client.aclose())
+
+    assert calls.count(("GET", "/api/v1/k8s/get")) == 2
+    assert calls.count(("POST", "/api/v1/k8s/create")) == 1
+
+
 SCOREBOARD_USERS = [
     {
         "pos": 1,
