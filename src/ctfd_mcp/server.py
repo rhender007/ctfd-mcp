@@ -97,7 +97,13 @@ def _ctfd_tool(description: str):
     return decorator
 
 
-@_ctfd_tool("List visible challenges. Optional filter by category and unsolved only.")
+@_ctfd_tool(
+    "List visible challenges (id, name, category, value, solves, solved, locked). "
+    "`solves` counts the accounts that solved each one: sort unsolved challenges by "
+    "it to find the easiest points. `locked` challenges need prerequisite "
+    "challenges solved first and cannot be opened yet. Optional filters: category, "
+    "only_unsolved."
+)
 async def get_challenge_list(category: str | None = None, only_unsolved: bool = False):
     client = await _get_client()
     return await client.get_challenge_list(

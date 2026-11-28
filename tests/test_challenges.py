@@ -221,3 +221,68 @@ def test_challenge_details_no_attempts_left(make_client):
         run(client.aclose())
 
     assert detail["attempts_remaining"] == 0
+
+
+def test_challenge_list_includes_solves_and_locked(make_client):
+    # Shapes from CTFd 3.8 GET /api/v1/challenges, including both kinds of
+    # locked challenge (anonymize="preview" and fully anonymized).
+    data = [
+        {
+            "id": 1,
+            "type": "standard",
+            "name": "Warmup",
+            "value": 100,
+            "solves": 42,
+            "solved_by_me": True,
+            "category": "web",
+            "tags": [],
+        },
+        {
+            "id": 2,
+            "type": "standard",
+            "name": "Hard",
+            "value": 500,
+            "solves": 0,
+            "solved_by_me": False,
+            "category": "pwn",
+            "tags": [],
+        },
+        {
+            "id": 3,
+            "type": "hidden",
+            "name": "Stage 2",
+            "value": 300,
+            "solves": None,
+            "solved_by_me": False,
+            "category": "web",
+            "tags": [],
+        },
+        {
+            "id": 4,
+            "type": "hidden",
+            "name": "???",
+            "value": 0,
+            "solves": None,
+            "solved_by_me": False,
+            "category": "???",
+            "tags": [],
+        },
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": True, "data": data})
+
+    client = make_client(httpx.MockTransport(handler))
+    try:
+        result = run(client.get_challenge_list())
+    finally:
+        run(client.aclose())
+
+    summary = [(c["id"], c["solves"], c["solved"], c["locked"]) for c in result]
+    assert summary == [
+        (1, 42, True, False),
+        (2, 0, False, False),
+        (3, None, False, True),
+        (4, None, False, True),
+    ]
+    assert result[3]["name"] == "???"

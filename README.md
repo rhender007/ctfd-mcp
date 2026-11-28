@@ -76,7 +76,7 @@ CTFD_TOKEN = "your_user_token"
 ## Exposed tools
 
 - `check_auth()` — verify the configured credentials against CTFd (see [Checking your credentials](#checking-your-credentials)). Returns `status`, `ctfd_url`, `auth_method` and, when valid, `user` and `team_id`. Never returns the token, cookie or password.
-- `get_challenge_list(category?, only_unsolved?)` — list visible challenges, optional category/unsolved filter.
+- `get_challenge_list(category?, only_unsolved?)` — list visible challenges, optional category/unsolved filter. Each entry has `solves` (how many accounts solved it: sort unsolved challenges by it to find the easiest points) and `locked` (`true` when prerequisite challenges must be solved first; CTFd then hides `solves`, and may show the name and category as `???`).
 - `get_challenge(challenge_id)` — description (HTML + `description_text`), metadata, attachment URLs, solved status, `solves`, `attempts` / `max_attempts` / `attempts_remaining` (`null` when attempts are unlimited) and `hints` (`id`, `title`, `cost`, `unlocked`, plus `content` for unlocked hints). Hints are never unlocked by this server, since unlocking can cost points: unlock them in the CTFd UI, then read them with `get_challenge_hints` or `get_hint`.
 - `get_challenge_hints(challenge_id)` — the hints you have already unlocked for a challenge, with `content`, plus the `locked` ones (`id`, `title`, `cost`) so you can decide what to unlock in the CTFd UI.
 - `get_hint(hint_id)` — one hint: `title`, `cost`, `challenge_id`, `unlocked`, and `content` when unlocked. A hint that requires other hints first returns `unlocked: false` with CTFd's `message`.

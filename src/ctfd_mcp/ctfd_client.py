@@ -210,7 +210,14 @@ class CTFdClient(ContainerMixin):
     async def get_challenge_list(
         self, category: str | None = None, only_unsolved: bool = False
     ) -> list[dict[str, Any]]:
-        """List challenges the user can see, optionally filtered by category and solve state."""
+        """
+        List challenges the user can see, optionally filtered by category and solve state.
+
+        `solves` is how many accounts solved each challenge (a good guide to the
+        easy points). CTFd lists challenges whose prerequisites you have not
+        solved as type "hidden"; they come back as `locked: true` (with
+        `solves: null`, and name/category "???" when the organizers anonymize them).
+        """
         payload = await self._request("GET", "/api/v1/challenges")
         challenges = payload.get("data") or []
 
@@ -231,7 +238,9 @@ class CTFdClient(ContainerMixin):
                     "name": item.get("name"),
                     "category": item.get("category"),
                     "value": item.get("value"),
+                    "solves": item.get("solves"),
                     "solved": solved if solved is not None else item.get("solved"),
+                    "locked": item.get("type") == "hidden",
                     "type": item.get("type"),
                     "tags": item.get("tags") or [],
                 }
