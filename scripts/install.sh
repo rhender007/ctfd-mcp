@@ -12,11 +12,12 @@
 #   agent configs: agents read CTFD_URL / CTFD_TOKEN / ... from your environment
 #   (or this checkout's .env).
 #
-# Settings: PYTHON (default python3.13).
+# Settings: PYTHON (default: python3.13, else the first of python3.14 / python3
+# that is 3.13 or newer).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PYTHON="${PYTHON:-python3.13}"
+PYTHON="${PYTHON:-}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 CTFD_VARS=(CTFD_URL CTFD_TOKEN CTFD_SESSION CTFD_CSRF_TOKEN CTFD_USERNAME CTFD_PASSWORD
            CTFD_USER_AGENT CTFD_TIMEOUT CTFD_CONNECT_TIMEOUT CTFD_READ_TIMEOUT
@@ -27,7 +28,18 @@ note() { printf '    %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 command -v pipx >/dev/null || die "pipx is not installed (https://pipx.pypa.io/)."
-command -v "$PYTHON" >/dev/null || die "$PYTHON not found; set PYTHON=/path/to/python3.13 or newer."
+
+new_enough() {  # new_enough <python>: true for Python 3.13 or newer
+    command -v "$1" >/dev/null && "$1" -c 'import sys; sys.exit(sys.version_info < (3, 13))' 2>/dev/null
+}
+if [ -n "$PYTHON" ]; then
+    new_enough "$PYTHON" || die "PYTHON=$PYTHON is not Python 3.13 or newer."
+else
+    for candidate in python3.13 python3.14 python3; do
+        if new_enough "$candidate"; then PYTHON="$candidate"; break; fi
+    done
+    [ -n "$PYTHON" ] || die "Python 3.13 or newer is required; install it or set PYTHON=/path/to/python."
+fi
 [ -f "$REPO/pyproject.toml" ] || die "run this from a ctfd-mcp checkout ($REPO has no pyproject.toml)."
 
 # --- 1. remove old installs ------------------------------------------------------
@@ -52,6 +64,8 @@ VENVS="$(pipx environment --value PIPX_LOCAL_VENVS)"
 CMD="$BIN_DIR/ctfd-mcp"
 VENV_PY="$VENVS/ctfd-mcp/bin/python"
 [ -x "$CMD" ] || die "pipx did not create $CMD"
+# Catches broken or conflicting dependencies (e.g. a major version the code does not support).
+pipx runpip ctfd-mcp check >/dev/null || die "dependency check failed: run 'pipx runpip ctfd-mcp check' for details."
 
 # --- 3. check it loads ---------------------------------------------------------------
 say "Checking the install"
@@ -63,7 +77,7 @@ src = os.path.realpath(os.path.dirname(ctfd_mcp.__file__))
 repo = os.path.realpath(sys.argv[1])
 assert src.startswith(repo + os.sep), f"not editable: imports from {src}"
 tools = asyncio.run(mcp.list_tools())
-print(f"    editable: runs from {src}")
+print(f"    editable: runs from {src} (Python {sys.version.split()[0]})")
 print(f"    serves {len(tools)} tools")
 PY
 

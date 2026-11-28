@@ -20,7 +20,7 @@ cd ctfd-mcp
 bash scripts/install.sh
 ```
 
-`scripts/install.sh` removes an old `uv tool` install, does a clean editable pipx install, checks that the server loads, and adds a `ctfd` server to each agent it finds (Claude Code, Codex, Gemini CLI, Cursor) without you listing them. It backs up every config file it changes (`<file>.bak-<timestamp>`), keeps the other servers in them, and never writes your credentials into them. Re-run it any time; set `PYTHON=` to use another Python 3.13+. The sections below show what it does by hand.
+`scripts/install.sh` removes an old `uv tool` install, does a clean editable pipx install, checks that the server loads, and adds a `ctfd` server to each agent it finds (Claude Code, Codex, Gemini CLI, Cursor) without you listing them. It backs up every config file it changes (`<file>.bak-<timestamp>`), keeps the other servers in them, and never writes your credentials into them. Re-run it any time. It uses `python3.13`, or the first newer Python it finds; set `PYTHON=` to choose one. After installing it runs `pipx runpip ctfd-mcp check` to catch broken dependencies. The sections below show what it does by hand.
 
 To install without touching any agent:
 
