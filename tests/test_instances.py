@@ -9,6 +9,7 @@ import pytest
 from support import run
 
 from ctfd_mcp.config import Config
+from ctfd_mcp.containers import instance_backend
 from ctfd_mcp.ctfd_client import CTFdClientError, ForbiddenError
 from ctfd_mcp.errors import NoInstanceError
 from ctfd_mcp.server import extend_container, get_container_status, stop_container
@@ -597,3 +598,27 @@ def test_extend_all_with_nothing_running(make_client):
     result = _run(_client(make_client, fake), lambda c: c.extend_all_active_instances())
     assert result == {"extended": [], "checked": 1, "errors": []}
     assert not fake.requested("PATCH", FRANKLI)
+
+
+@pytest.mark.parametrize(
+    "ctype,backend",
+    [
+        ("dynamic_docker", "ctfd-whale"),
+        ("DYNAMIC_DOCKER", "ctfd-whale"),
+        ("dynamic_check_docker", "ctfd-owl"),
+        ("k8s", "k8s"),
+        ("kubernetes", "k8s"),
+        ("standard", None),
+        ("dynamic", None),  # CTFd's dynamic-value scoring, not an instance
+        ("multiple_choice", None),
+        ("dynamic_docker_v2", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_one_rule_for_instances(ctype, backend):
+    from ctfd_mcp.downloads import _has_instance
+
+    assert instance_backend(ctype) == backend
+    # Downloads use the same rule, so they never start what the tools refuse.
+    assert _has_instance({"type": ctype}) is (backend is not None)

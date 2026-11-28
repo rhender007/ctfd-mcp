@@ -27,6 +27,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
+from .containers import instance_backend
 from .errors import CTFdClientError, NotFoundError
 
 GENERATOR = "ctfd-mcp"
@@ -37,7 +38,6 @@ HINTS_START = "<!-- ctfd-hints:start -->"
 HINTS_END = "<!-- ctfd-hints:end -->"
 NOTES_START = "<!-- ctfd-notes:start -->"
 NOTES_END = "<!-- ctfd-notes:end -->"
-INSTANCE_TYPES = ("dynamic_docker", "dynamic_check_docker", "k8s", "kube")
 
 _WINDOWS_RESERVED = {
     "CON",
@@ -184,49 +184,86 @@ def render_problem_md(
 
     `instance` is the instance status captured during the download (None when
     no start was attempted). `notes` is carried over from the previous
-    problem.md's Notes section, which is never regenerated.
+    problem.md's Notes section, which is never regenerated. Each section has
+    its own function below, in the order they appear in the file.
     """
-    cid = details.get("id")
-    name = details.get("name") or f"Challenge {cid}"
-    category = details.get("category") or "Uncategorized"
-    solved = bool(details.get("solved"))
-    max_attempts = details.get("max_attempts")
-    attempts = details.get("attempts") or 0
-    attempts_text = (
-        f"{attempts} of {max_attempts} used"
-        if max_attempts
-        else f"{attempts} used, no limit"
-    )
-    has_instance = _has_instance(details)
-    running = bool(instance and instance.get("running"))
+    lines = [
+        *_heading_lines(event, details, instance),
+        *_prompt_lines(details),
+        *_connection_lines(details, instance, downloaded_at),
+        *_attachment_lines(files),
+        *hints_block(details.get("hints") or []),
+        PROMPT_END,
+        "",
+        *_submission_lines(details),
+        *_notes_section(notes),
+    ]
+    front = _problem_front_matter(event, details, files, downloaded_at, instance)
+    return front + "\n" + "\n".join(lines).rstrip() + "\n"
 
-    front = _front_matter(
+
+def _challenge_name(details: dict[str, Any]) -> str:
+    return details.get("name") or f"Challenge {details.get('id')}"
+
+
+def _category(details: dict[str, Any]) -> str:
+    return details.get("category") or "Uncategorized"
+
+
+def _attempts_text(details: dict[str, Any]) -> str:
+    attempts, limit = details.get("attempts") or 0, details.get("max_attempts")
+    return f"{attempts} of {limit} used" if limit else f"{attempts} used, no limit"
+
+
+def _tags_text(details: dict[str, Any]) -> str:
+    return ", ".join(
+        str(t.get("value", t)) if isinstance(t, dict) else str(t)
+        for t in details.get("tags") or []
+    )
+
+
+def _problem_front_matter(
+    event: EventInfo,
+    details: dict[str, Any],
+    files: list[dict[str, Any]],
+    downloaded_at: str,
+    instance: dict[str, Any] | None,
+) -> str:
+    """YAML front matter: what tools (and ctf-writeup) read without the body."""
+    has_instance = _has_instance(details)
+    instance_fields: dict[str, Any] = {}
+    if has_instance and instance is not None:
+        instance_fields = {
+            "instance_running": bool(instance.get("running")),
+            "instance_connection": instance.get("connection_info") or "",
+            "instance_expires_at": instance.get("expires_at") or "",
+        }
+    return _front_matter(
         {
             "event": event.name,
             "event_id": event.id,
-            "category": category,
-            "challenge": name,
-            "challenge_id": cid,
+            "category": _category(details),
+            "challenge": _challenge_name(details),
+            "challenge_id": details.get("id"),
             "points": details.get("value") or 0,
-            "solved": solved,
+            "solved": bool(details.get("solved")),
             "has_local_files": bool(files),
             "local_file_count": len(files),
             "has_instance": has_instance,
-            **(
-                {
-                    "instance_running": running,
-                    "instance_connection": (instance or {}).get("connection_info")
-                    or "",
-                    "instance_expires_at": (instance or {}).get("expires_at") or "",
-                }
-                if has_instance and instance is not None
-                else {}
-            ),
+            **instance_fields,
             "questions": 1,
             "generator": GENERATOR,
             "downloaded_at": downloaded_at,
         }
     )
+
+
+def _heading_lines(
+    event: EventInfo, details: dict[str, Any], instance: dict[str, Any] | None
+) -> list[str]:
+    """The title and event Metadata, then the Q1 heading and the challenge's own."""
+    name, category = _challenge_name(details), _category(details)
+    running = bool(instance and instance.get("running"))
     lines = [f"# {name}", "", "## Metadata", ""]
     lines += _metadata_table(
         [*_event_rows(event), ("Category", category), ("Challenges", 1)]
@@ -237,30 +274,28 @@ def render_problem_md(
             *_event_rows(event),
             ("Category", category),
             ("Challenge #", 1),
-            ("Challenge ID", cid),
+            ("Challenge ID", details.get("id")),
             ("Points", details.get("value") or 0),
             ("Solves", details.get("solves")),
-            ("Solved", "Yes" if solved else "No"),
-            ("Attempts", attempts_text),
+            ("Solved", "Yes" if details.get("solved") else "No"),
+            ("Attempts", _attempts_text(details)),
             ("Type", details.get("type")),
-            (
-                "Tags",
-                ", ".join(
-                    str(t.get("value", t)) if isinstance(t, dict) else str(t)
-                    for t in details.get("tags") or []
-                ),
-            ),
+            ("Tags", _tags_text(details)),
             ("Author", details.get("attribution")),
-            ("Instance", (instance or {}).get("connection_info") if running else None),
+            ("Instance", instance.get("connection_info") if running else None),
             ("Challenge URL", challenge_url(event, details)),
         ]
     )
+    return lines
 
+
+def _prompt_lines(details: dict[str, Any]) -> list[str]:
+    """The start of the challenge block and the organizers' prompt."""
     description = str(details.get("description") or "").strip()
     # Organizer-written text must not close the prompt block early.
     for marker in (PROMPT_START, PROMPT_END):
         description = description.replace(marker, marker.replace("<!--", "&lt;!--"))
-    lines += [
+    return [
         "",
         PROMPT_START,
         "### Challenge Prompt",
@@ -269,44 +304,59 @@ def render_problem_md(
         "",
     ]
 
+
+def _connection_lines(
+    details: dict[str, Any], instance: dict[str, Any] | None, downloaded_at: str
+) -> list[str]:
+    """The challenge's own connection info and its instance, if it has either."""
     connection = details.get("connection_info")
-    if connection or has_instance:
-        lines += ["### Connection", ""]
-        if connection:
-            lines += [str(connection).strip(), ""]
-        if has_instance:
-            lines += _instance_lines(cid, instance, downloaded_at)
+    has_instance = _has_instance(details)
+    if not (connection or has_instance):
+        return []
+    lines = ["### Connection", ""]
+    if connection:
+        lines += [str(connection).strip(), ""]
+    if has_instance:
+        lines += _instance_lines(details.get("id"), instance, downloaded_at)
+    return lines
 
-    if files:
-        lines += [
-            "### Attachments",
-            "",
-            "Downloaded locally. Open the listed paths directly.",
-            "",
-        ]
-        for f in files:
-            if f.get("path"):
-                lines.append(
-                    f"- [{f['name']}](<{_link_target(f['path'])}>) — {_human_size(f['size'])}, "
-                    f"SHA-256 `{f['sha256']}`"
-                )
-            else:
-                lines.append(
-                    f"- {f['name']} — not downloaded: {f.get('error', 'unknown error')}"
-                )
-        lines.append("")
 
-    lines += hints_block(details.get("hints") or [])
-
-    lines += [PROMPT_END, "", "### Submission", ""]
-    lines += [
-        f"Submit the flag with the ctfd MCP tool `post_challenge_attempt` (challenge_id `{cid}`).",
-        "Check `get_challenge` for attempts remaining first"
-        + (" (this challenge limits attempts)." if max_attempts else "."),
+def _attachment_lines(files: list[dict[str, Any]]) -> list[str]:
+    """Local links with size and SHA-256, or why a file was not downloaded."""
+    if not files:
+        return []
+    lines = [
+        "### Attachments",
+        "",
+        "Downloaded locally. Open the listed paths directly.",
         "",
     ]
-    lines += _notes_section(notes)
-    return front + "\n" + "\n".join(lines).rstrip() + "\n"
+    for f in files:
+        if f.get("path"):
+            lines.append(
+                f"- [{f['name']}](<{_link_target(f['path'])}>) — {_human_size(f['size'])}, "
+                f"SHA-256 `{f['sha256']}`"
+            )
+        else:
+            lines.append(
+                f"- {f['name']} — not downloaded: {f.get('error', 'unknown error')}"
+            )
+    return lines + [""]
+
+
+def _submission_lines(details: dict[str, Any]) -> list[str]:
+    """How to submit, after the challenge block."""
+    cid = details.get("id")
+    limited = (
+        " (this challenge limits attempts)." if details.get("max_attempts") else "."
+    )
+    return [
+        "### Submission",
+        "",
+        f"Submit the flag with the ctfd MCP tool `post_challenge_attempt` (challenge_id `{cid}`).",
+        "Check `get_challenge` for attempts remaining first" + limited,
+        "",
+    ]
 
 
 def hints_block(hints: list[dict[str, Any]]) -> list[str]:
@@ -376,7 +426,7 @@ def read_notes(path: Path) -> str:
 
 
 def _has_instance(details: dict[str, Any]) -> bool:
-    return any(t in (details.get("type") or "").lower() for t in INSTANCE_TYPES)
+    return instance_backend(details.get("type")) is not None
 
 
 def _instance_lines(

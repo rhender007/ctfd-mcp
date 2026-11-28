@@ -25,6 +25,20 @@ WHALE_PATHS = ("/api/v1/plugins/ctfd-whale/container", "/plugins/ctfd-whale/cont
 OWL_PATH = "/plugins/ctfd-owl/container"
 
 
+def instance_backend(ctype: str | None) -> str | None:
+    """
+    Which plugin runs per-player instances for a challenge type, or None when
+    the type has none. The one rule for "does this challenge have an
+    instance?", used by the instance tools and by downloads alike.
+    """
+    ctype = (ctype or "").lower()
+    if "k8s" in ctype or "kube" in ctype:
+        return "k8s"
+    return {"dynamic_docker": "ctfd-whale", "dynamic_check_docker": "ctfd-owl"}.get(
+        ctype
+    )
+
+
 class _NoWhaleRoutes(Exception):
     """Neither ctfd-whale route exists on this CTFd."""
 
@@ -366,13 +380,6 @@ class ContainerMixin:
         )
 
     @staticmethod
-    def _is_k8s_type(ctype: str | None) -> bool:
-        if not ctype:
-            return False
-        lowered = ctype.lower()
-        return "k8s" in lowered or "kube" in lowered
-
-    @staticmethod
     def _trim_none(values: dict[str, Any]) -> dict[str, Any]:
         """Drop keys with None to keep responses compact."""
         return {k: v for k, v in values.items() if v is not None}
@@ -403,21 +410,11 @@ class ContainerMixin:
 
     # --- unified instance API -------------------------------------------------
 
-    @classmethod
-    def _backend_for_type(cls, ctype: str | None) -> str | None:
-        """Which plugin runs instances for a challenge type (None: no instance)."""
-        ctype = (ctype or "").lower()
-        if cls._is_k8s_type(ctype):
-            return "k8s"
-        return {"dynamic_docker": "ctfd-whale", "dynamic_check_docker": "ctfd-owl"}.get(
-            ctype
-        )
-
     async def _instance_backend(self, challenge_id: int) -> str:
         """Which plugin runs this challenge's instances, from its challenge type."""
         details = await self.get_challenge(challenge_id)
         ctype = (details.get("type") or "").lower()
-        backend = self._backend_for_type(ctype)
+        backend = instance_backend(ctype)
         if backend:
             return backend
         name = details.get("name") or f"Challenge {challenge_id}"
@@ -466,8 +463,7 @@ class ContainerMixin:
         candidates = [
             (c, backend)
             for c in challenges
-            if not c.get("locked")
-            and (backend := self._backend_for_type(c.get("type")))
+            if not c.get("locked") and (backend := instance_backend(c.get("type")))
         ]
         running, errors = [], []
         for c, backend in candidates:
